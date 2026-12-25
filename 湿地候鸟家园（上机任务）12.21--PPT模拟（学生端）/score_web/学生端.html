@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>__TASK_TITLE__</title>
+<style>
+  :root{
+    --blue:#2f6fed; --blue-dark:#2459c8; --green:#22a06b; --red:#e0483c;
+    --ink:#233044; --sub:#6b7891; --line:#dbe3f0; --bg:#eef3fa;
+    --paper:#ffffff; --amber:#f0a020;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font-family:"Microsoft YaHei","微软雅黑","PingFang SC","Segoe UI",sans-serif;font-size:14px}
+  .shell{max-width:1400px;margin:0 auto;padding:12px 16px 18px}
+  .topbar{display:flex;align-items:center;gap:16px;flex-wrap:wrap;
+    background:linear-gradient(100deg,#ffffff,#f7faff);border:1px solid var(--line);
+    border-radius:10px;padding:10px 16px;box-shadow:0 4px 14px rgba(38,78,140,.07)}
+  .brand{display:flex;flex-direction:column;gap:3px;min-width:230px;border-left:5px solid var(--blue);padding-left:12px}
+  .brand b{font-size:18px}
+  .brand span{font-size:12px;color:var(--sub)}
+  .topcenter{flex:1;display:flex;justify-content:center}
+  .topright{display:flex;align-items:center;gap:10px}
+  .field{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--sub)}
+  .field input{width:112px;padding:6px 9px;border:1px solid #c8d5e8;border-radius:5px;font-size:14px;outline:none}
+  .field input:focus{border-color:var(--blue);box-shadow:0 0 0 2px rgba(47,111,237,.14)}
+  .scorebox{min-width:112px;text-align:center;padding:5px 12px;border-radius:8px;
+    background:linear-gradient(140deg,#eef4ff,#dce9ff);border:1px solid #c6d9f8}
+  .scorebox b{font-size:30px;color:var(--blue);display:block;line-height:1.05}
+  .scorebox small{font-size:12px;color:var(--sub)}
+  .sync{font-size:12px;padding:5px 9px;border-radius:20px;white-space:nowrap;
+        background:#eef2f8;color:#6b7891;border:1px solid #dbe3f0}
+  .sync.sending{background:#fff5e6;color:#9a5b00;border-color:#f3d39a}
+  .sync.ok{background:#e8f7ef;color:#146c43;border-color:#a9dfc4}
+  .sync.err{background:#fdecea;color:#b3261e;border-color:#f5c2bd}
+  button{cursor:pointer;font-family:inherit}
+  .btn{border:0;border-radius:6px;padding:9px 16px;color:#fff;font-weight:700;
+       background:linear-gradient(180deg,#4b84f6,var(--blue));box-shadow:0 2px 5px rgba(47,111,237,.28)}
+  .btn:hover{filter:brightness(1.06)} .btn:active{transform:translateY(1px)}
+  .btn.green{background:linear-gradient(180deg,#35b983,var(--green));box-shadow:0 2px 5px rgba(34,160,107,.28)}
+  .btn.red{background:linear-gradient(180deg,#ef6458,var(--red));box-shadow:0 2px 5px rgba(224,72,60,.28)}
+  .btn.light{background:#fff;color:var(--blue);border:1px solid #b9cdf1;box-shadow:none}
+  .grid{display:grid;grid-template-columns:370px minmax(0,1fr);gap:14px;margin-top:14px}
+  .card{background:var(--paper);border:1px solid var(--line);border-radius:10px;
+        box-shadow:0 4px 16px rgba(30,60,110,.06);padding:14px}
+  .card h3{margin:0 0 10px;font-size:16px}
+  .card h3 small{float:right;color:var(--sub);font-weight:400;font-size:12px}
+  .grade-btn{width:100%;display:flex;align-items:center;justify-content:space-between;
+    border:0;border-radius:6px;padding:9px 12px;color:#fff;font-size:14px;font-weight:700;
+    margin-bottom:7px;background:linear-gradient(180deg,#4b84f6,var(--blue));
+    box-shadow:0 2px 4px rgba(47,111,237,.2);text-align:left}
+  .grade-btn.pass{background:linear-gradient(180deg,#35b983,var(--green));box-shadow:0 2px 4px rgba(34,160,107,.2)}
+  .grade-btn.fail{background:linear-gradient(180deg,#ef6458,var(--red));box-shadow:0 2px 4px rgba(224,72,60,.2)}
+  .grade-btn .pts{font-size:12px;background:rgba(255,255,255,.22);padding:3px 8px;border-radius:4px}
+  .aux{display:flex;flex-direction:column;gap:6px;margin-top:12px}
+  .aux .label{font-size:12px;color:var(--sub);margin-bottom:2px}
+  .aux button{background:#eef4ff;color:var(--blue);border:1px solid #c6d9f8;border-radius:5px;padding:7px;font-size:13px}
+  .right{min-height:560px;display:flex;flex-direction:column}
+  .reqhead{font-size:17px;font-weight:800;margin-bottom:8px;color:#1b2c48}
+  .reqhead em{font-style:normal;color:var(--blue)}
+  .reqbox{flex:1;overflow:auto;border:1px solid #d7e1f0;border-radius:8px;background:#fbfcff;padding:12px 14px;max-height:520px}
+  .reqline{margin:3px 0;line-height:1.6;white-space:pre-wrap;font-size:13.5px}
+  .reqline.good{color:#16803c} .reqline.bad{color:#d12f24} .reqline.plain{color:#3c4c66}
+  .feedback{margin-top:12px;border-top:1px dashed #ccd8ea;padding-top:10px;color:#1757c9;font-size:13.5px;line-height:1.65;max-height:190px;overflow:auto}
+  .feedback b{color:#0f428f}
+  .quizbox{display:none;margin-top:10px;border:1px solid #c6d9f8;border-radius:8px;
+           background:#f7faff;padding:12px;max-height:430px;overflow:auto}
+  .quizhead{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+  .quizhead b{font-size:15px;color:#1b2c48}
+  .quizitem{border-top:1px dashed #d7e1f0;padding:9px 0}
+  .quizitem .qt{font-weight:700;margin-bottom:6px;line-height:1.5}
+  .quizopts{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+  .quizopts button{text-align:left;border:1px solid #c6d9f8;background:#fff;color:var(--ink);
+                   border-radius:5px;padding:7px 9px;font-size:13px}
+  .quizopts button.right{background:#e8f7ef;border-color:#7ccba4;color:#146c43;font-weight:700}
+  .quizopts button.wrong{background:#fdecea;border-color:#f0a9a3;color:#b3261e}
+  .quizmark{font-weight:900;margin-left:6px}
+  .status{font-size:12px;color:var(--sub);margin-top:6px}
+  .netbox{margin-top:10px;border-top:1px dashed #ccd8ea;padding-top:8px;font-size:12px;color:#3c4c66}
+  .netrow{display:flex;gap:6px;margin-top:6px}
+  .netrow input{flex:1;min-width:0;border:1px solid #c9d9f5;border-radius:5px;padding:5px 8px;font-size:12px}
+  .netrow button{background:#eef4ff;color:#1757c9;border:1px solid #c6d9f8;border-radius:5px;
+                 padding:5px 10px;font-size:12px;cursor:pointer}
+  #netError{color:#b3261e;margin-top:5px;min-height:14px}
+  .banner{display:none;margin-top:12px;background:#fff5e6;border:1px solid #f3d39a;color:#9a5b00;
+          border-radius:7px;padding:9px 12px}
+  #celebrate{position:fixed;inset:0;display:none;align-items:center;justify-content:center;
+             pointer-events:none;z-index:99}
+  #celebrate .big{font-size:74px;font-weight:900;color:#fff;
+    text-shadow:0 0 18px #ff4d6d,0 0 34px #ffb703,0 4px 12px rgba(0,0,0,.35);
+    background:linear-gradient(100deg,#e84393,#f1c40f,#00b894);
+    -webkit-background-clip:text;-webkit-text-fill-color:transparent;animation:pop .8s ease both}
+  @keyframes pop{0%{transform:scale(.2);opacity:0}70%{transform:scale(1.15);opacity:1}100%{transform:scale(1);opacity:1}}
+  #confetti{position:fixed;inset:0;pointer-events:none;z-index:100}
+  @media(max-width:950px){.grid{grid-template-columns:1fr}.topcenter{order:3;flex-basis:100%}}
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="topbar">
+    <div class="brand"><b id="taskName">任务</b><span id="taskSub">逐题评分 · 即时反馈</span></div>
+    <div class="topcenter"><button class="btn" id="openDoc">打开……文件</button></div>
+    <div class="topright">
+      <span class="sync" id="sync">数据上报：待提交</span>
+      <label class="field">学生序号<input id="sid" maxlength="20" placeholder="必填"></label>
+      <label class="field">姓名<input id="sname" maxlength="20" placeholder="必填"></label>
+      <div class="scorebox"><b><span id="score">0</span><small style="font-size:15px"> / <span id="full">100</span></small></b><small>总得分</small></div>
+    </div>
+  </div>
+  <div id="banner" class="banner"></div>
+  <div id="docpath" style="margin-top:10px;background:#fff7e6;border:1px solid #ffd591;color:#9a5b00;
+       border-radius:7px;padding:8px 12px;font-size:13px;word-break:break-all">当前批改的文件：—</div>
+  <div class="grid">
+    <div class="card">
+      <h3>作业题目 <small id="avgLabel">逐题批改</small></h3>
+      <button class="btn" id="gradeAll" style="width:100%;margin-bottom:10px">一键批改全部</button>
+      <div id="checkList"></div>
+      <div class="aux" id="auxBox"><div class="label">辅助资料（点击打开）</div><div id="auxList"></div></div>
+    </div>
+    <div class="card right">
+      <div class="reqhead" id="reqhead">第 01 题要求及反馈：</div>
+      <div class="reqbox" id="reqbox"></div>
+      <div class="quizbox" id="quizBox"></div>
+      <div class="feedback" id="feedback"></div>
+      <div class="status" id="status"></div>
+      <div class="netbox">
+        <div>教师端：<b id="netAddr">自动查找中……</b> <span id="netPending"></span></div>
+        <div class="netrow">
+          <input id="teacherIp" placeholder="通常无需填写，程序会自动找到教师端">
+          <button id="setTeacher">手动连接</button>
+        </div>
+        <div id="netError"></div>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="celebrate"><div class="big">太棒了！满分 100 分！</div></div>
+<canvas id="confetti"></canvas>
+<script>
+const S = __TASK_JSON__;
+let state = S, selected = null, celebrated = false, lastNotice = '';
+let quizData = null, quizOrder = null, quizWrong = {};
+const $ = id => document.getElementById(id);
+
+function setSync(mode,label){
+  const el=$('sync'); if(!el) return;
+  el.className='sync'+(mode?' '+mode:''); el.textContent=label;
+}
+// 带超时控制的 POST（参考数据大屏客户端做法：8 秒超时 + 明确状态反馈）
+function postJSON(url,body,timeout=8000){
+  const ctrl=(typeof AbortController!=='undefined')?new AbortController():null;
+  const timer=ctrl?setTimeout(()=>ctrl.abort(),timeout):null;
+  return fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(body),signal:ctrl?ctrl.signal:undefined})
+    .then(r=>{if(timer)clearTimeout(timer);return r.json();})
+    .catch(e=>{if(timer)clearTimeout(timer);throw e;});
+}
+
+function init(){
+  document.title = S.task + "评分";
+  $('taskName').textContent = S.task + "评分";
+  $('taskSub').textContent = S.task + " · 逐题评分 · 即时反馈";
+  $('full').textContent = S.full;
+  // 只在服务器“有值”时回填，绝不用空值把学生正在输入的内容清掉
+  if(S.identity.sid && $('sid').value !== S.identity.sid && document.activeElement !== $('sid'))
+    $('sid').value = S.identity.sid;
+  if(S.identity.name && $('sname').value !== S.identity.name && document.activeElement !== $('sname'))
+    $('sname').value = S.identity.name;
+  renderList(); renderAux(); select(S.checks[0]?.key);
+  $('sid').addEventListener('change', sendIdentity);
+  $('sname').addEventListener('change', sendIdentity);
+  $('gradeAll').onclick = () => grade(null);
+  $('openDoc').textContent = '打开作答文档';
+  $('openDoc').onclick = () => openFile('', true);
+  noticeFile(S); showDocPath(S);
+}
+function sendIdentity(){
+  setSync('sending','数据上报：身份登记中...');
+  postJSON('/api/identity',{sid:$('sid').value,name:$('sname').value})
+   .then(s=>{state=s; setSync('ok','数据上报：身份已登记'); noticeFile(s); refreshStatus();})
+   .catch(()=>setSync('err','数据上报：超时/失败'));
+}
+function identityOK(){ return $('sid').value.trim() && $('sname').value.trim(); }
+// 服务端自动切换评分文件后给出一次性醒目提示，避免“已打开文件却按旧文件名评分”
+function noticeFile(s){
+  if(s && s.file_notice && s.file_notice!==lastNotice){ lastNotice=s.file_notice; notify(s.file_notice,true); }
+}
+function notify(msg, warn=false){
+  const b=$('banner'); b.style.display='block'; b.textContent=msg;
+  b.style.background=warn?'#fff5e6':'#eaf7ef';
+  b.style.borderColor=warn?'#f3d39a':'#a9dfc4';
+  b.style.color=warn?'#9a5b00':'#146c43';
+}
+function renderList(){
+  const box=$('checkList'); box.innerHTML='';
+  state.checks.forEach((c,i)=>{
+    const r=state.results[c.key];
+    const btn=document.createElement('button');
+    btn.className='grade-btn'+(r?(r.ok?' pass':' fail'):'');
+    const isQuiz = state.quiz && c.key === 'c5';
+    btn.innerHTML='<span>'+String(i+1).padStart(2,'0')+'. '+c.title+'（'+c.max+'分）</span>'+
+      '<span class="pts">'+(isQuiz?'进入答题':(r?r.score:0)+'/'+c.max)+'</span>';
+    btn.onclick=()=>{ if(isQuiz){ openQuiz(); } else { select(c.key); grade(c.key); } };
+    box.appendChild(btn);
+  });
+}
+function renderAux(){
+  const box=$('auxList'); box.innerHTML='';
+  const list=state.aux||[];
+  const wrap=$('auxBox'); if(wrap) wrap.style.display=list.length?'':'none';
+  list.forEach(a=>{
+    const b=document.createElement('button'); b.textContent=a.label;
+    b.onclick=()=>openFile(a.file); box.appendChild(b);
+  });
+}
+function openFile(file,isDoc){
+  fetch('/api/open',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({file:file,choose:!!isDoc,
+      sid:$('sid').value.trim(),name:$('sname').value.trim()})}).then(r=>r.json()).then(d=>{
+    notify(d.message||'',!d.ok);
+    if(d.state){
+      state=d.state;
+      $('score').textContent=state.total;
+      renderList(); renderAux(); select(state.checks[0]?.key);
+      noticeFile(state); showDocPath(state); refreshStatus();
+    }
+  });
+}
+// 明确显示“现在批改的是哪个文件”的完整路径，学生自己就能确认没评错
+function showDocPath(s){
+  const el=$('docpath'); if(!el) return;
+  const p=(s&&(s.doc_full||s.doc_file))||'（未指定）';
+  el.textContent='当前批改的文件：'+p+(s&&s.doc_exists===false?'  ⚠ 该文件当前不存在':'');
+}
+function select(key){
+  selected=key;
+  const qb=$('quizBox'); if(qb) qb.style.display='none';
+  const rq=$('reqbox'); if(rq) rq.style.display='';
+  const idx=Math.max(0,state.checks.findIndex(c=>c.key===key));
+  const c=state.checks[idx];
+  $('reqhead').innerHTML='第 '+String(idx+1).padStart(2,'0')+' 题要求及反馈：';
+  const box=$('reqbox'); box.innerHTML='';
+  (c.req||[]).forEach((line,i)=>{
+    const r=state.results[c.key];
+    const detail=(r&&r.details&&r.details.length===(c.req||[]).length&&i<r.details.length)
+                  ?r.details[i]:(r?r.ok:null);
+    const p=document.createElement('div');
+    p.className='reqline '+(detail===null?'plain':detail?'good':'bad');
+    p.textContent=line; box.appendChild(p);
+  });
+  const r=state.results[c.key];
+  $('feedback').innerHTML=r?('<b>反馈：</b>'+r.feedback):'提示：请先完成文档并保存，再点击左侧“批改”按钮。';
+}
+function shuffle(arr){
+  const a=arr.slice();
+  for(let i=a.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; }
+  return a;
+}
+function openQuiz(){
+  if(!identityOK()){ notify('请先在右上角填写“学生序号”和“姓名”，否则不给予评分。',true); return; }
+  $('reqhead').innerHTML='交互单选题 · 随机作答：';
+  $('reqbox').style.display='none';
+  $('feedback').innerHTML='每题 2 分，答对立即加分；答错可重新选择，成绩自动上报教师端。';
+  $('quizBox').style.display='block';
+  fetch('/api/quiz/state').then(r=>r.json()).then(d=>{
+    if(d.error){ notify(d.error,true); return; }
+    quizData=d;
+    if(!quizOrder || quizOrder.length!==d.questions.length) quizOrder=shuffle(d.questions.map((_,i)=>i));
+    renderQuiz(d);
+  });
+}
+function renderQuiz(d){
+  const box=$('quizBox');
+  const done=(d.correct||[]).length;
+  box.innerHTML='<div class="quizhead"><b>10道单选题（已答对 '+done+'/'+d.questions.length+
+    '，随机顺序）</b><button class="btn light" id="closeQuiz">返回题目要求</button></div>';
+  quizOrder.forEach(i=>{
+    const q=d.questions[i];
+    const item=document.createElement('div'); item.className='quizitem';
+    const title=document.createElement('div'); title.className='qt'; title.textContent=q.question;
+    item.appendChild(title);
+    const opts=document.createElement('div'); opts.className='quizopts';
+    const isDone=(d.correct||[]).indexOf(i)>=0;
+    q.options.forEach(op=>{
+      const letter=(op.match(/^[A-Da-d]/)||[''])[0].toUpperCase();
+      const b=document.createElement('button'); b.textContent=op;
+      if(isDone && letter===q.answer){ b.className='right'; b.innerHTML=op+' <span class="quizmark">✓</span>'; b.disabled=true; }
+      else if(quizWrong[i]===letter){ b.className='wrong'; b.innerHTML=op+' <span class="quizmark">✗ 可重试</span>'; }
+      else if(isDone){ b.disabled=true; }
+      b.onclick=()=>answerQuiz(i,letter);
+      opts.appendChild(b);
+    });
+    item.appendChild(opts); box.appendChild(item);
+  });
+  $('closeQuiz').onclick=()=>{ $('quizBox').style.display='none'; $('reqbox').style.display=''; select('c5'); };
+}
+function answerQuiz(index,choice){
+  if(!identityOK()){ notify('请先填写序号和姓名。',true); return; }
+  setSync('sending','数据上报：答题提交中...');
+  postJSON('/api/quiz/answer',{index:index,choice:choice,sid:$('sid').value.trim(),name:$('sname').value.trim()}).then(s=>{
+    if(s.error){ setSync('err','数据上报：未提交'); notify(s.error,true); return; }
+    state=s; $('score').textContent=s.total; renderList();
+    setSync(s.submitted===true?'ok':'err', s.submitted===true?'数据上报：已同步 ('+s.total+'分)':'数据上报：已排队重传');
+    if(s.quiz_correct){ delete quizWrong[index]; }
+    else { quizWrong[index]=choice; }
+    fetch('/api/quiz/state').then(r=>r.json()).then(d=>{ if(!d.error){ quizData=d; renderQuiz(d); } });
+    if(s.total>=s.full-0.05 && !celebrated){ celebrated=true; celebrate(); }
+  }).catch(()=>setSync('err','数据上报：超时/离线 · 已排队重传'));
+}
+function grade(key){
+  if(!identityOK()){ notify('请先在右上角填写“学生序号”和“姓名”，否则不给予评分。',true); return; }
+  sendIdentity();
+  setSync('sending','数据上报：发送中...');
+  postJSON('/api/grade',{key:key||'all',sid:$('sid').value.trim(),name:$('sname').value.trim()}).then(s=>{
+      if(s.error){setSync('err','数据上报：未提交');notify(s.error,true);return;}
+      state=s;
+      $('score').textContent=s.total;
+      renderList(); select(key||selected);
+      noticeFile(s); showDocPath(s); refreshStatus();
+      if(s.submitted===true) setSync('ok','数据上报：已成功 ('+s.total+'分)');
+      else setSync('err','数据上报：失败 · 已排队自动重传');
+      if(s.total>=s.full-0.05 && !celebrated){ celebrated=true; celebrate(); }
+    }).catch(()=>setSync('err','数据上报：超时/离线 · 已排队自动重传'));
+}
+function refreshStatus(){
+  const t=state.teacher||'未发现教师端';
+  $('status').textContent='局域网教师端：'+t+(state.submitted===false?'（提交失败，已排队自动重传）':
+      state.submitted===true?'（成绩已自动提交）':'');
+}
+function loadNetwork(){
+  fetch('/api/network').then(r=>r.json()).then(n=>{
+    $('netAddr').textContent=n.addr||'未发现教师端';
+    $('netPending').textContent=n.pending?('（'+n.pending+' 条待重传）'):'';
+    $('netError').textContent=n.error||'';
+    if(n.addr){ $('teacherIp').value=n.addr.split(':')[0]; $('teacherIp').placeholder='已自动发现，可留空'; }
+  }).catch(()=>{});
+}
+function autoDiscover(){
+  // 打开页面就让服务端自己找一次教师端（广播 + 同网段扫描），学生不用手填 IP
+  $('netError').textContent='正在自动查找教师端……';
+  fetch('/api/discover',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+    .then(r=>r.json()).then(d=>{
+      $('netError').textContent=d.addr?('已自动连接教师端 '+d.addr):(d.message||d.error||'未找到教师端，可稍后自动重试或手动填写 IP');
+      if(d.addr){ state.teacher=d.addr; refreshStatus(); }
+      loadNetwork();
+    }).catch(()=>{$('netError').textContent='自动查找失败，可手动填写教师端 IP';});
+}
+$('setTeacher').onclick=()=>{
+  const ip=$('teacherIp').value.trim();
+  $('netError').textContent='正在连接……';
+  fetch('/api/teacher/set',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({addr:ip})}).then(r=>r.json()).then(d=>{
+      $('netError').textContent=d.message||'';
+      if(d.addr){ state.teacher=d.addr; refreshStatus(); }
+      loadNetwork();
+    }).catch(e=>{$('netError').textContent='连接请求失败：'+e;});
+};
+function celebrate(){
+  $('celebrate').style.display='flex';
+  const cv=$('confetti'),ctx=cv.getContext('2d');
+  cv.width=innerWidth;cv.height=innerHeight;
+  const colors=['#ff4d6d','#ffd166','#22a06b','#2f6fed','#a66cff','#00c2ff'];
+  const ps=Array.from({length:220},()=>({x:Math.random()*cv.width,y:-Math.random()*cv.height,
+    vx:(Math.random()-.5)*3,vy:2+Math.random()*4,s:5+Math.random()*8,c:colors[Math.floor(Math.random()*colors.length)],r:Math.random()*6}));
+  let n=0;
+  function frame(){
+    ctx.clearRect(0,0,cv.width,cv.height);
+    ps.forEach(p=>{p.x+=p.vx;p.y+=p.vy;p.r+=0.1;
+      ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.r);ctx.fillStyle=p.c;
+      ctx.fillRect(-p.s/2,-p.s/2,p.s,p.s*.6);ctx.restore();});
+    if(++n<260) requestAnimationFrame(frame); else ctx.clearRect(0,0,cv.width,cv.height);
+  }
+  frame();
+  setTimeout(()=>{$('celebrate').style.display='none';},4200);
+}
+setInterval(()=>fetch('/api/teacher').then(r=>r.json()).then(d=>{
+  if(d.addr) state.teacher=d.addr; refreshStatus(); loadNetwork();
+}),20000);
+loadNetwork();
+autoDiscover();
+init();
+</script>
+</body>
+</html>

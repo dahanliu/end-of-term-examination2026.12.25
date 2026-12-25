@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>WPS排版作业 · 教师数据大屏</title>
+<style>
+  :root{--blue:#4472c4;--blue2:#5b8be8;--ink:#1f2d44;--sub:#6b7891;--line:#dbe3f0;--bg:#f3f6fb}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:"Microsoft YaHei","微软雅黑","PingFang SC","Segoe UI",sans-serif}
+  .wrap{max-width:1500px;margin:0 auto;padding:18px 22px}
+  h1{font-size:22px;margin:0 0 3px}
+  .sub{color:var(--sub);font-size:13px;margin-bottom:14px}
+  .panel{background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px 18px;box-shadow:0 5px 18px rgba(30,60,110,.06)}
+  .row{display:flex;align-items:center;flex-wrap:wrap;gap:18px}
+  .btn{border:0;border-radius:5px;padding:9px 17px;color:#fff;font-weight:700;cursor:pointer;
+       background:linear-gradient(180deg,#6e9af0,var(--blue));box-shadow:0 2px 5px rgba(68,114,196,.3);font-size:14px}
+  .btn:hover{filter:brightness(1.06)}
+  .btn.ghost{background:#fff;color:var(--blue);border:1px solid #b9cdf1;box-shadow:none}
+  .imported{font-size:16px;color:#243b5e;font-weight:600}
+  .stats{display:flex;align-items:center;gap:26px;flex-wrap:wrap;margin:16px 0}
+  .stats label{font-size:16px}
+  select{font-size:14px;padding:6px 9px;border:1px solid #c8d5e8;border-radius:5px;min-width:160px;background:#eef4ff;color:#24436f}
+  .stat b{font-size:20px;color:var(--blue);margin-left:4px}
+  table{width:100%;border-collapse:collapse;background:#fff;font-size:15px}
+  th{background:linear-gradient(180deg,#5d8ce4,var(--blue));color:#fff;padding:11px 10px;text-align:left;font-weight:700}
+  td{padding:10px;border-bottom:1px solid #e4eaf4;background:#f7f9fd}
+  tr:nth-child(even) td{background:#eef3fb}
+  td.score{font-weight:800;color:var(--blue)}
+  td.full{color:#1a8d58} td.zero{color:#d12f24}
+  .detail{color:#1757c9;cursor:pointer;text-decoration:underline dotted}
+  .empty{text-align:center;color:var(--sub);padding:30px}
+  footer{margin-top:12px;color:var(--sub);font-size:12px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px}
+  .modal{display:none;position:fixed;inset:0;background:rgba(20,32,52,.45);z-index:20;
+         align-items:center;justify-content:center}
+  .modal .box{background:#fff;border-radius:10px;padding:20px;width:min(620px,92vw);max-height:78vh;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.25)}
+  .modal h3{margin:0 0 12px;color:var(--blue)}
+  .modal pre{white-space:pre-wrap;line-height:1.7;font-family:inherit;font-size:14px}
+  .live{display:inline-block;width:8px;height:8px;border-radius:50%;background:#22a06b;margin-right:6px;
+        box-shadow:0 0 0 4px rgba(34,160,107,.14)}
+  .login-tag{color:#6b7891;font-size:13px}
+  .clock{font-size:18px;font-weight:800;color:var(--blue);font-variant-numeric:tabular-nums;margin-left:auto}
+  .conn{font-size:12px;padding:4px 11px;border-radius:20px;background:#e8f7ef;color:#146c43;
+        border:1px solid #a9dfc4;white-space:nowrap}
+  .conn.err{background:#fdecea;color:#b3261e;border-color:#f5c2bd}
+  .conn.loading{background:#fff5e6;color:#9a5b00;border-color:#f3d39a}
+  .btn.on{background:linear-gradient(180deg,#35b983,#1f8f5f);box-shadow:0 2px 5px rgba(34,160,107,.25)}
+  .feed{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:8px}
+  .feed .item{border:1px solid var(--line);border-radius:7px;padding:8px 10px;background:#fbfcff;font-size:13px}
+  .feed .item b{color:var(--blue)}
+  .feed .item .t{color:var(--sub);font-size:12px;display:block;margin-top:3px}
+  .badge{display:inline-block;border-radius:20px;padding:2px 9px;font-size:12px;margin-left:8px;white-space:nowrap}
+  .badge.batch{background:#e7efff;color:#1d4faf;border:1px solid #b9cdf1}
+  .badge.student{background:#e8f7ef;color:#146c43;border:1px solid #a9dfc4}
+  .hint{font-size:12px;color:var(--sub)}
+  .hint b{color:#1d4faf}
+  .batch-panel{margin-top:14px}
+  .batch-panel h4{font-size:14px;margin:14px 0 7px;color:#243b5e}
+  .batch-panel .note{background:#f7f9fd;border:1px solid var(--line);border-radius:7px;padding:9px 12px;line-height:1.75}
+  .batch-panel .good{color:#146c43} .batch-panel .bad{color:#b3261e}
+  .chips{display:flex;flex-wrap:wrap;gap:6px}
+  .chip{background:#eef4ff;border:1px solid #c9d9f5;border-radius:5px;padding:4px 9px;font-size:13px}
+  .chip.warn{background:#fff3e6;border-color:#f0cf9b;color:#8a5300}
+  .chip.muted{background:#f1f3f7;border-color:#d9dfe8;color:#66738a}
+  .badge.rule{background:#e7efff;color:#1d4faf;border:1px solid #b9cdf1}
+  .badge.auto{background:#e8f7ef;color:#146c43;border:1px solid #a9dfc4}
+  .badge.same{background:#f1f3f7;color:#66738a;border:1px solid #d9dfe8}
+  .badge.none{background:#fdecea;color:#b3261e;border:1px solid #f5c2bd}
+  .rules-wrap{max-height:44vh;overflow:auto;border:1px solid var(--line);border-radius:7px;min-width:0}
+  .rules-left{flex:1 1 460px;min-width:320px}
+  .rules-right{flex:1 1 260px;min-width:230px}
+  .rules-flex{display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap}
+  .rules-table{width:100%;border-collapse:collapse;font-size:13px}
+  .rules-table th{background:#eef4ff;color:#24436f;font-size:12px;padding:7px 8px;text-align:left;position:sticky;top:0;z-index:1}
+  .rules-table td{padding:7px 8px;border-top:1px solid #e8eef8;background:#fff;vertical-align:middle;font-size:13px}
+  .rules-table td.who{font-weight:600;color:#24436f;word-break:break-all;max-width:230px}
+  .rules-table td.meta{color:var(--sub);font-size:12px;white-space:nowrap}
+  .rules-table select{min-width:140px;max-width:200px;font-size:13px;padding:4px 6px}
+  .rules-tasks{max-height:26vh;overflow:auto;border:1px solid var(--line);border-radius:7px;padding:8px 10px;background:#fbfcff}
+  .rules-tasks .t{display:flex;justify-content:space-between;gap:8px;font-size:13px;padding:4px 0;border-bottom:1px dashed #e6ecf7}
+  .rules-tasks .t:last-child{border-bottom:0}
+  .rules-tasks .t .x{color:#b3261e;cursor:pointer;font-size:12px;white-space:nowrap}
+  .rules-tasks .t .tag{color:var(--sub);font-size:11px;margin-left:4px}
+  h4.rt{font-size:13px;margin:0 0 6px;color:#243b5e}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>WPS 文字排版作业 · 实时教学数据大屏</h1>
+  <div class="sub row" style="gap:12px">
+    <span class="live"></span><span id="addr">教师端地址检测中……</span>
+    <span class="clock" id="clock"></span>
+    <span class="conn" id="conn">连接检测中…</span>
+    <button class="btn ghost" id="refreshNow">立即刷新</button>
+    <button class="btn ghost on" id="autoPoll">自动刷新：开 (5s)</button>
+  </div>
+  <div class="panel">
+    <div class="row">
+      <button class="btn" id="importBtn">导入班级名单...</button>
+      <span class="imported" id="imported">未导入名单文件</span>
+      <input type="file" id="fileInput" accept=".txt,.xlsx,.xlsm" style="display:none">
+    </div>
+    <div class="stats">
+      <label>要查看的任务 <select id="taskSel"></select></label>
+      <button class="btn ghost" id="rulesBtn" title="学生端上报的任务名与这里的任务名不一致时，手动指定归类关系">任务匹配规则...</button>
+      <button class="btn ghost" id="followBtn" title="收到其他任务的评分时自动切换大屏">跟随最新评分：开</button>
+      <span class="stat">在线人数：<b id="online">0</b></span>
+      <span class="stat">已满分人数：<b id="full">0</b></span>
+      <span class="stat">未满分人数：<b id="unfull">0</b></span>
+      <button class="btn" id="batchBtn">评分全班文件...</button>
+      <button class="btn" id="exportBtn">导出成绩...</button>
+      <button class="btn ghost" id="clearBtn">清空成绩</button>
+      <input type="file" id="dirInput" webkitdirectory directory multiple style="display:none">
+      <span class="hint" id="taskHint"></span>
+    </div>
+    <table>
+      <thead><tr><th style="width:70px">序号</th><th style="width:120px">姓名</th><th style="width:110px">任务得分</th>
+        <th style="width:110px">用时(秒)</th><th style="width:170px">IP</th><th>完成详情</th><th style="width:100px">来源</th></tr></thead>
+      <tbody id="tbody"><tr><td colspan="7" class="empty">请先导入班级名单，学生批改后成绩将自动出现在这里</td></tr></tbody>
+    </table>
+    <footer>
+      <span id="rosterInfo"></span>
+      <span id="onlineNames" class="login-tag"></span>
+      <span>每 5 秒自动刷新 · 成绩自动保存在 score_data 目录</span>
+    </footer>
+  </div>
+  <div class="panel batch-panel" id="batchPanel" style="display:none">
+    <h3 style="margin:0;font-size:16px">批量批改反馈 <small class="hint" id="batchMeta"></small></h3>
+    <div class="note" id="batchSummary"></div>
+    <h4>已批阅但没有对应到学生的文件</h4>
+    <div class="note" id="batchUnmatched"><span class="hint">暂无</span></div>
+    <h4>未批改的文件（非 DOCX）</h4>
+    <div class="chips" id="batchSkipped"><span class="hint">暂无</span></div>
+  </div>
+  <div class="panel" style="margin-top:14px">
+    <h3 style="margin:0 0 10px;font-size:16px">实时提交动态 <small style="font-weight:400;color:var(--sub);font-size:12px">最近 12 条</small></h3>
+    <div class="feed" id="feed"><span class="login-tag">暂无提交记录</span></div>
+  </div>
+</div>
+<div class="modal" id="modal"><div class="box"><h3 id="modalTitle">完成详情</h3><pre id="modalBody"></pre>
+  <p style="text-align:right"><button class="btn ghost" onclick="document.getElementById('modal').style.display='none'">关闭</button></p></div></div>
+
+<div class="modal" id="rulesModal"><div class="box" style="width:min(1000px,96vw);max-height:88vh">
+  <h3>任务匹配规则 <small class="hint" style="font-weight:400;font-size:12px">学生端上报的任务名 → 教师端要查看的任务</small></h3>
+  <p class="hint" style="margin:0 0 10px;line-height:1.7">
+    左表是所有学生端实际报上来的任务名称（随收到的数据自动汇总）。给每个名称选好要归入的任务，
+    点“保存规则”后，<b>已经收到的成绩</b>和以后收到的成绩都会按这个规则显示。
+    学生交的任务名在教师端没有对应目录时，用右侧“新增任务”建一个任务名，再把左边指向它。
+  </p>
+  <div class="rules-flex">
+    <div class="rules-left">
+      <h4 class="rt">收到的学生任务名称 <span class="hint" id="rawCount"></span></h4>
+      <div class="rules-wrap"><table class="rules-table" id="rulesTable"></table></div>
+    </div>
+    <div class="rules-right">
+      <h4 class="rt">教师端任务列表</h4>
+      <div class="rules-tasks" id="rulesTasks"></div>
+      <div class="netrow" style="margin-top:8px">
+        <input id="newTaskName" placeholder="输入新任务名称，如 01图文排版">
+        <button id="addTaskBtn">新增任务</button>
+      </div>
+      <p class="hint" style="margin:6px 0 0;line-height:1.6">新增的任务会同时出现在“要查看的任务”下拉框里。</p>
+    </div>
+  </div>
+  <div style="display:flex;align-items:center;gap:10px;margin-top:12px">
+    <span id="rulesMsg" class="hint" style="flex:1"></span>
+    <button class="btn ghost" id="rulesClear">清除全部规则</button>
+    <button class="btn ghost" id="rulesClose">关闭</button>
+    <button class="btn" id="rulesSave">保存规则</button>
+  </div>
+</div></div>
+<script>
+let snap=null, curTask='', autoPoll=true, pollTimer=null, autoFollow=true, followedTask='';
+const $=id=>document.getElementById(id);
+function setConn(cls,label){
+  const el=$('conn'); if(!el)return;
+  el.className='conn'+(cls?' '+cls:''); el.textContent=label;
+}
+function setFollow(){
+  const b=$('followBtn');
+  b.textContent='跟随最新评分：'+(autoFollow?'开':'关');
+  b.classList.toggle('on',autoFollow);
+}
+function updateClock(){
+  const d=new Date();
+  $('clock').textContent=d.toLocaleDateString('zh-CN')+' '+d.toLocaleTimeString('zh-CN',{hour12:false});
+}
+function syncPolling(){
+  if(pollTimer){clearInterval(pollTimer);pollTimer=null;}
+  const b=$('autoPoll');
+  if(autoPoll){b.classList.add('on');b.textContent='自动刷新：开 (5s)';pollTimer=setInterval(refresh,5000);}
+  else{b.classList.remove('on');b.textContent='自动刷新：关';}
+}
+function postJSON(url,body){
+  return fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})}).then(r=>r.json());
+}
+function init(){
+  updateClock(); setInterval(updateClock,1000); setFollow();
+  fetch('/api/state').then(r=>r.json()).then(s=>{
+    fillTaskSel(s.tasks||[],s.task||'');
+    $('taskSel').addEventListener('change',()=>{curTask=$('taskSel').value;autoFollow=false;setFollow();refresh();});
+    refresh();
+  });
+  $('importBtn').onclick=()=>$('fileInput').click();
+  $('fileInput').onchange=e=>importFile(e.target.files[0]);
+  $('exportBtn').onclick=exportScore;
+  $('clearBtn').onclick=()=>{if(confirm('确认清空所有成绩、在线心跳和提交动态？名单会保留。'))fetch('/api/clear',{method:'POST'}).then(()=>refresh());};
+  $('refreshNow').onclick=()=>{setConn('loading','正在刷新...');refresh();};
+  $('autoPoll').onclick=()=>{autoPoll=!autoPoll;syncPolling();};
+  $('followBtn').onclick=()=>{autoFollow=!autoFollow;setFollow();if(autoFollow)refresh();};
+  $('batchBtn').onclick=batchPick;
+  $('dirInput').onchange=uploadFolder;
+  $('rulesBtn').onclick=openRules;
+  $('rulesClose').onclick=()=>{$('rulesModal').style.display='none';};
+  $('rulesSave').onclick=saveRules;
+  $('rulesClear').onclick=()=>{
+    rulesDraft={};
+    renderRules();
+    $('rulesMsg').textContent='已清空全部规则（点“保存规则”后生效）。';
+  };
+  $('addTaskBtn').onclick=addTask;
+  $('newTaskName').addEventListener('keydown',e=>{if(e.key==='Enter')addTask();});
+  syncPolling();
+}
+function importFile(file){
+  if(!file)return;
+  if(!confirm('导入名单后将清空当前所有成绩、在线心跳和提交动态（每次只显示一个班级的数据）。确定继续吗？'))return;
+  const reader=new FileReader();
+  reader.onload=()=>{
+    const bytes=new Uint8Array(reader.result);
+    let bin='';for(let i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);
+    fetch('/api/roster',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({name:file.name,data:btoa(bin)})})
+      .then(r=>r.json()).then(d=>{
+        if(!d.ok){alert('导入失败：'+d.error);return;}
+        $('imported').textContent='已导入名单文件：'+d.name;
+        refresh();
+      });
+  };
+  reader.readAsArrayBuffer(file);
+}
+function refresh(){
+  setConn('loading','正在同步数据...');
+  fetch('/api/state?task='+encodeURIComponent(curTask),{cache:'no-store'}).then(r=>{
+    if(!r.ok)throw new Error('HTTP '+r.status);return r.json();
+  }).then(s=>{
+    if(autoFollow && s.last_score_task && s.last_score_task!==curTask &&
+       (s.tasks||[]).indexOf(s.last_score_task)>=0 && followedTask!==s.last_score_task){
+      followedTask=s.last_score_task; curTask=s.last_score_task;
+      $('taskSel').value=curTask;
+      setConn('loading','收到 '+curTask+' 的评分，已自动切换任务...');
+      return refresh();
+    }
+    snap=s;
+    setConn('','实时连接正常 · 已同步');
+    $('addr').textContent='教师端地址：http://'+s.ip+':'+s.port+'（学生端自动上报）';
+    $('imported').textContent=s.roster_file?('已导入名单文件：'+s.roster_file):'未导入名单文件';
+    $('online').textContent=s.online; $('full').textContent=s.full; $('unfull').textContent=s.unfull;
+    $('rosterInfo').textContent='名单人数：'+s.roster_count+' · 当前任务：'+s.task;
+    $('onlineNames').textContent=s.online_names&&s.online_names.length?('在线学生：'+s.online_names.join('、')):'';
+    // 任务列表可能因为新增任务/新增目录而变化，保持下拉框与后端一致
+    const tasksNow=s.tasks||[];
+    const optNow=Array.from($('taskSel').options).map(o=>o.value);
+    if(tasksNow.join('\u0001')!==optNow.join('\u0001')) fillTaskSel(tasksNow,curTask);
+    else if(tasksNow.indexOf(curTask)<0 && tasksNow.length){curTask=tasksNow[0];$('taskSel').value=curTask;}
+    const unmatched=(s.raw_tasks||[]).filter(x=>x.source==='none'&&(x.scores>0||x.events>0));
+    let hint=s.last_score_task?('最新评分任务：<b>'+esc(s.last_score_task)+'</b>（'+(autoFollow?'已自动跟随':'跟随已关闭')+'）'):'';
+    if(s.last_score_raw_task && s.last_score_raw_task!==s.last_score_task){
+      hint+='<br>学生端上报名：'+esc(s.last_score_raw_task)+' → 归入当前任务';
+    }
+    if(unmatched.length){
+      hint+='<br><span style="color:#b3261e">有 '+unmatched.length+' 个学生任务名未匹配：'+
+        esc(unmatched.map(x=>x.name).join('、'))+'，请点“任务匹配规则...”指定</span>';
+    }
+    $('taskHint').innerHTML=hint;
+    const tb=$('tbody'); tb.innerHTML='';
+    if(!s.rows.length){tb.innerHTML='<tr><td colspan="7" class="empty">暂无学生成绩数据</td></tr>';}
+    s.rows.forEach(r=>{
+      const tr=document.createElement('tr');
+      const sc=(r.score===''?'—':r.score+' 分');
+      const other=r.other_scores&&Object.keys(r.other_scores).length
+        ? '<div class="hint">其他任务：'+esc(Object.keys(r.other_scores).map(t=>t+' '+r.other_scores[t]+'分').join('、'))+'</div>' : '';
+      const src=r.source?('<span class="badge '+(r.source.indexOf('批量')>=0?'batch':'student')+'">'+esc(r.source)+'</span>'):'';
+      tr.innerHTML='<td>'+esc(r.序号)+'</td><td>'+esc(r.姓名)+'</td>'+
+        '<td class="score '+(r.full?'full':(r.score===''?'':'zero'))+'">'+sc+'</td>'+
+        '<td>'+esc(r.elapsed===''?'—':r.elapsed)+'</td><td>'+esc(r.ip||'—')+'</td>'+
+        '<td>'+(r.detail?'<span class="detail">'+esc(r.detail)+'</span>'+other:'—')+'</td>'+
+        '<td>'+src+'</td>';
+      if(r.detail)tr.querySelector('.detail').onclick=()=>showDetail(r);
+      tb.appendChild(tr);
+    });
+    const feed=$('feed'); feed.innerHTML='';
+    if(!(s.events||[]).length){feed.innerHTML='<span class="login-tag">暂无提交记录</span>';}
+    (s.events||[]).slice().reverse().forEach(e=>{
+      const it=document.createElement('div');it.className='item';
+      const label=e.type==='login'?'登录':e.type==='heartbeat'?'在线心跳':e.type==='score'?'提交评分':e.type||'事件';
+      const rawTag=(e.raw_task&&e.raw_task!==e.task)?(' <span class="hint">（上报名：'+esc(e.raw_task)+'）</span>'):'';
+      it.innerHTML='<b>'+esc(label)+'</b> · '+esc(e.name||'')+
+        '<span class="t">'+esc(e.time||'')+' · '+esc(e.task||'—')+rawTag+
+        (e.type==='score'?' · '+esc(e.score)+'分':'')+(e.item?' · '+esc(e.item):'')+' · '+esc(e.ip||'—')+'</span>';
+      feed.appendChild(it);
+    });
+    renderBatch(s.batch_report);
+  }).catch(()=>setConn('err','接口受阻 · 连接已断开，请点“立即刷新”重试'));
+}
+function showDetail(r){
+  $('modalTitle').textContent=r.序号+' '+r.姓名+' · '+curTask;
+  let text='任务得分：'+(r.score===''?'暂无':r.score+' 分')+
+    '\n用时：'+(r.elapsed===''?'—':r.elapsed+' 秒')+'\nIP：'+(r.ip||'—')+
+    '\n来源：'+(r.source||'—')+'\n文件：'+(r.file||'—')+
+    '\n提交时间：'+(r.time||'—')+'\n完成详情：'+(r.detail||'—');
+  if((r.items||[]).length){
+    text+='\n\n逐题明细：\n'+r.items.map(it=>(it.ok?'√ ':'× ')+it.title+' '+it.score+'/'+it.max+'\n  '+it.feedback).join('\n');
+  }
+  if((r.strong||[]).length)text+='\n\n完成较好：'+r.strong.join('、');
+  if((r.weak||[]).length)text+='\n需要加强：'+r.weak.join('、');
+  $('modalBody').textContent=text;
+  $('modal').style.display='flex';
+}
+function fillTaskSel(tasks,keep){
+  const sel=$('taskSel'); const cur=(keep!==undefined?keep:curTask);
+  sel.innerHTML='';
+  (tasks||[]).forEach(t=>{const o=document.createElement('option');o.value=t;o.textContent=t;sel.appendChild(o);});
+  if(cur && (tasks||[]).indexOf(cur)>=0){sel.value=cur;curTask=cur;}
+  else{curTask=(tasks||[])[0]||'';sel.value=curTask;}
+}
+// ---------------------------------------------------------------- 任务匹配规则
+let rulesData=null, rulesDraft={}, extraDraft=[];
+function openRules(){
+  $('rulesMsg').textContent='正在读取学生端上报的任务名称...';
+  $('rawCount').textContent='';
+  $('rulesTable').innerHTML='';
+  $('rulesModal').style.display='flex';
+  fetch('/api/rules',{cache:'no-store'}).then(r=>r.json()).then(d=>{ applyRulesData(d); })
+    .catch(()=>{$('rulesMsg').textContent='读取失败：接口无响应，请稍后重试。';});
+}
+function applyRulesData(d){
+  rulesData=d||{};
+  extraDraft=(d.extra_tasks||[]).slice();
+  rulesDraft={};
+  // 只把“老师手动设过”的规则放进草稿；自动匹配的保持自动（不点保存也会一直生效）
+  const saved=d&&d.rules?d.rules:{};
+  Object.keys(saved).forEach(k=>{ if(saved[k]&&saved[k]!==k) rulesDraft[k]=saved[k]; });
+  $('rulesMsg').textContent='';
+  renderRuleTasks(); renderRules();
+}
+function ruleBadge(name){
+  if(rulesDraft[name])return '<span class="badge rule">规则</span>';
+  const x=((rulesData&&rulesData.raw_tasks)||[]).find(t=>t.name===name)||{};
+  if(x.source==='auto')return '<span class="badge auto">自动匹配</span>';
+  if(x.source==='self')return '<span class="badge same">名称一致</span>';
+  return '<span class="badge none">未匹配</span>';
+}
+function renderRules(){
+  const tasks=(rulesData&&rulesData.tasks)||[];
+  const rawAll=(rulesData&&rulesData.raw_tasks)||[];
+  const raws=rawAll.filter(x=>x.scores>0||x.events>0||rulesDraft[x.name]||(rulesData&&rulesData.rules&&rulesData.rules[x.name]));
+  const tb=$('rulesTable');
+  $('rawCount').textContent=raws.length?('共 '+raws.length+' 个，其中未匹配 '+raws.filter(x=>!rulesDraft[x.name]&&x.source==='none').length+' 个'):'';
+  if(!raws.length){
+    tb.innerHTML='<tr><td class="hint" style="padding:14px 10px;line-height:1.7">还没有收到学生端上报的任务名称。<br>'+
+      '学生打开评分程序并填写序号姓名后，这里会自动出现他们的任务名称，再选择要归入的任务即可。</td></tr>';
+    return;
+  }
+  let h='<tr><th>学生端上报的任务名称</th><th>收到情况</th><th>归入教师端任务</th><th>状态</th></tr>';
+  raws.forEach(x=>{
+    const meta=[];
+    if(x.scores)meta.push('成绩 '+x.scores+' 条');
+    if(x.events)meta.push('心跳 '+x.events+' 次');
+    if(x.students)meta.push(x.students+' 人');
+    // 下拉框默认显示“当前实际归类”的结果：手动规则优先，其次自动匹配，未匹配则为空
+    const cur=rulesDraft[x.name]||(x.source==='none'?'':(x.target||''));
+    const opts=['<option value="">（不归类，按原名单独统计）</option>'];
+    tasks.forEach(t=>{opts.push('<option value="'+esc(t)+'"'+(cur===t?' selected':'')+'>'+esc(t)+'</option>');});
+    h+='<tr><td class="who">'+esc(x.name)+'</td>'+
+       '<td class="meta">'+esc(meta.join(' · ')||'—')+(x.last?'<br>最近 '+esc(x.last):'')+'</td>'+
+       '<td><select data-raw="'+esc(x.name)+'">'+opts.join('')+'</select></td>'+
+       '<td>'+ruleBadge(x.name)+'</td></tr>';
+  });
+  tb.innerHTML=h;
+  Array.from(tb.querySelectorAll('select')).forEach(sel=>{
+    sel.onchange=()=>{
+      const raw=sel.getAttribute('data-raw');
+      if(sel.value)rulesDraft[raw]=sel.value; else delete rulesDraft[raw];
+      renderRules();
+      $('rulesMsg').textContent='修改未保存，点“保存规则”后生效。';
+    };
+  });
+}
+function renderRuleTasks(){
+  const tasks=(rulesData&&rulesData.tasks)||[];
+  const boxes=(rulesData&&rulesData.extra_tasks)||[];
+  const box=$('rulesTasks');
+  if(!tasks.length){box.innerHTML='<span class="hint">没有发现任务目录。</span>';return;}
+  box.innerHTML=tasks.map(t=>{
+    const added=boxes.indexOf(t)>=0;
+    return '<div class="t"><span>'+esc(t)+(added?'<span class="tag">（新增）</span>':'')+'</span>'+
+      (added?'<span class="x" data-del="'+esc(t)+'">删除</span>':'')+'</div>';
+  }).join('');
+  Array.from(box.querySelectorAll('[data-del]')).forEach(el=>{
+    el.onclick=()=>removeTask(el.getAttribute('data-del'));
+  });
+}
+function saveRules(){
+  $('rulesMsg').textContent='正在保存...';
+  postJSON('/api/rules/save',{rules:rulesDraft,extra_tasks:extraDraft}).then(d=>{
+    if(!d||!d.ok){$('rulesMsg').textContent='保存失败：'+((d&&d.error)||'接口无响应');return;}
+    applyRulesData(d);
+    fillTaskSel(d.tasks||[],curTask);
+    $('rulesMsg').textContent='已保存 '+Object.keys(rulesDraft).length+' 条规则，大屏成绩已按新规则刷新。';
+    refresh();
+  }).catch(()=>{$('rulesMsg').textContent='保存失败：接口无响应';});
+}
+function addTask(){
+  const name=($('newTaskName').value||'').trim();
+  if(!name){$('rulesMsg').textContent='请先输入新任务名称。';return;}
+  postJSON('/api/tasks/add',{name:name}).then(d=>{
+    if(!d||!d.ok){$('rulesMsg').textContent='新增失败：'+((d&&d.error)||'接口无响应');return;}
+    $('newTaskName').value='';
+    rulesData=rulesData||{}; rulesData.tasks=d.tasks; rulesData.extra_tasks=d.extra_tasks||[];
+    if(d.raw_tasks) rulesData.raw_tasks=d.raw_tasks;
+    extraDraft=d.extra_tasks||[];
+    renderRuleTasks(); renderRules(); fillTaskSel(d.tasks||[],curTask); refresh();
+    $('rulesMsg').textContent='已新增任务“'+name+'”，可把左侧的任务名称指向它。';
+  }).catch(()=>{$('rulesMsg').textContent='新增失败：接口无响应';});
+}
+function removeTask(name){
+  if(!confirm('删除新增的任务“'+name+'”？指向它的匹配规则会一起删除。'))return;
+  postJSON('/api/tasks/remove',{name:name}).then(d=>{
+    if(!d||!d.ok){$('rulesMsg').textContent='删除失败：'+((d&&d.error)||'接口无响应');return;}
+    rulesData=rulesData||{}; rulesData.tasks=d.tasks; rulesData.extra_tasks=d.extra_tasks||[];
+    if(d.raw_tasks) rulesData.raw_tasks=d.raw_tasks;
+    extraDraft=d.extra_tasks||[];
+    Object.keys(rulesDraft).forEach(k=>{if(rulesDraft[k]===name)delete rulesDraft[k];});
+    renderRuleTasks(); renderRules(); fillTaskSel(d.tasks||[],curTask); refresh();
+    $('rulesMsg').textContent='已删除任务“'+name+'”。';
+  }).catch(()=>{$('rulesMsg').textContent='删除失败：接口无响应';});
+}
+function renderBatch(rep){
+  if(!rep){$('batchPanel').style.display='none';return;}
+  $('batchPanel').style.display='block';
+  $('batchMeta').textContent='任务 '+rep.task+' · '+rep.time+' · 文件夹 '+rep.folder;
+  $('batchSummary').innerHTML='<b>共批改 DOCX '+rep.docx_count+' 个：匹配学生 '+rep.matched_count+' 个，未匹配 '+rep.unmatched_count+' 个，未批改 '+rep.skipped_count+' 个。</b><br>'+
+    '<span class="good">'+esc((rep.summary||{}).text||'')+'</span><br><span class="bad">'+esc((rep.summary||{}).advice||'')+'</span>';
+  $('batchUnmatched').innerHTML=(rep.unmatched||[]).length
+    ? rep.unmatched.map(u=>'<div style="margin-bottom:8px">'+esc(u.label)+
+        '<div class="hint">'+esc(u.feedback||'')+esc(u.advice||'')+' 逐题：'+esc(u.detail||'')+'</div></div>').join('')
+    : '<span class="hint">暂无</span>';
+  $('batchSkipped').innerHTML=(rep.skipped||[]).length
+    ? rep.skipped.map(f=>'<span class="chip muted" title="'+esc(f.why)+'">'+esc(f.file)+'（未批改）</span>').join('')
+    : '<span class="hint">暂无</span>';
+}
+function batchPick(){
+  setConn('loading','正在打开文件夹选择框...');
+  postJSON('/api/batch/pick',{}).then(d=>{
+    if(!d.ok){
+      if(String(d.error||'').indexOf('NO_DIALOG')===0){$('dirInput').click();return;}
+      alert(d.error||'选择文件夹失败');refresh();return;
+    }
+    runBatch('/api/batch/grade',{folder:d.folder,task:curTask});
+  }).catch(()=>setConn('err','文件夹选择失败'));
+}
+function uploadFolder(e){
+  const files=Array.from(e.target.files||[]);
+  e.target.value='';
+  if(!files.length)return;
+  setConn('loading','正在读取文件夹（'+files.length+' 个文件）...');
+  Promise.all(files.map(f=>new Promise((resolve,reject)=>{
+    const rd=new FileReader();
+    rd.onload=()=>resolve({name:f.webkitRelativePath||f.name,data:String(rd.result).split(',')[1]||''});
+    rd.onerror=reject; rd.readAsDataURL(f);
+  }))).then(list=>runBatch('/api/batch/upload',{task:curTask,files:list}))
+     .catch(()=>{alert('读取班级文件夹失败');refresh();});
+}
+function runBatch(url,body){
+  setConn('loading','正在按“'+curTask+'”批改全班文件...');
+  postJSON(url,body).then(d=>{
+    if(!d.ok){alert('批量批改失败：'+d.error);refresh();return;}
+    const r=d.report;
+    alert('批量批改完成：DOCX '+r.docx_count+' 个，匹配学生 '+r.matched_count+' 人，未匹配 '+r.unmatched_count+' 个，未批改 '+r.skipped_count+' 个。详见“批量批改反馈”。');
+    refresh();
+  }).catch(()=>setConn('err','批量批改失败'));
+}
+function exportScore(){
+  fetch('/api/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task:curTask})})
+   .then(r=>r.json()).then(d=>{
+     if(!d.ok){alert('导出失败：'+d.error);return;}
+     const bin=atob(d.data),bytes=new Uint8Array(bin.length);
+     for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+     const blob=new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+     const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=d.name;a.click();
+     setTimeout(()=>URL.revokeObjectURL(a.href),3000);
+   });
+}
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+init();
+</script>
+</body>
+</html>
