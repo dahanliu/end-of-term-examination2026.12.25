@@ -90,6 +90,7 @@
     <span class="live"></span><span id="addr">教师端地址检测中……</span>
     <span class="clock" id="clock"></span>
     <span class="conn" id="conn">连接检测中…</span>
+    <button class="btn ghost" id="authBtn">教师授权</button>
     <button class="btn ghost" id="refreshNow">立即刷新</button>
     <button class="btn ghost on" id="autoPoll">自动刷新：开 (5s)</button>
   </div>
@@ -180,7 +181,30 @@
 </div></div>
 <script>
 let snap=null, curTask='', autoPoll=true, pollTimer=null, autoFollow=true, followedTask='';
+let teacherToken=sessionStorage.getItem('teacherAdminToken')||'';
 const $=id=>document.getElementById(id);
+function apiFetch(url,options){
+  options=options||{};
+  const headers=Object.assign({},options.headers||{});
+  if(teacherToken)headers['X-Teacher-Token']=teacherToken;
+  const hadToken=!!teacherToken;
+  return fetch(url,Object.assign({},options,{headers:headers})).then(r=>{
+    if(r.status===401&&hadToken){
+      teacherToken='';sessionStorage.removeItem('teacherAdminToken');
+      setConn('err','教师授权失效，请重新授权');
+      alert('教师授权口令无效或已更改，请重新输入。');
+    }
+    return r;
+  });
+}
+function loginTeacher(){
+  const token=prompt('请输入教师管理口令（在教师端启动窗口查看）');
+  if(!token)return;
+  teacherToken=token.trim();
+  if(!teacherToken)return;
+  sessionStorage.setItem('teacherAdminToken',teacherToken);
+  loadDashboard();
+}
 function setConn(cls,label){
   const el=$('conn'); if(!el)return;
   el.className='conn'+(cls?' '+cls:''); el.textContent=label;
@@ -201,19 +225,22 @@ function syncPolling(){
   else{b.classList.remove('on');b.textContent='自动刷新：关';}
 }
 function postJSON(url,body){
-  return fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})}).then(r=>r.json());
+  return apiFetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})}).then(r=>r.json());
+}
+function loadDashboard(){
+  apiFetch('/api/state').then(r=>r.json().then(s=>{if(!r.ok)throw new Error(s.error||('HTTP '+r.status));return s;})).then(s=>{
+    fillTaskSel(s.tasks||[],s.task||'');
+    refresh();
+  }).catch(e=>setConn('err',e.message||'无法读取教师数据'));
 }
 function init(){
   updateClock(); setInterval(updateClock,1000); setFollow();
-  fetch('/api/state').then(r=>r.json()).then(s=>{
-    fillTaskSel(s.tasks||[],s.task||'');
-    $('taskSel').addEventListener('change',()=>{curTask=$('taskSel').value;autoFollow=false;setFollow();refresh();});
-    refresh();
-  });
+  $('authBtn').onclick=loginTeacher;
+  $('taskSel').addEventListener('change',()=>{curTask=$('taskSel').value;autoFollow=false;setFollow();refresh();});
   $('importBtn').onclick=()=>$('fileInput').click();
   $('fileInput').onchange=e=>importFile(e.target.files[0]);
   $('exportBtn').onclick=exportScore;
-  $('clearBtn').onclick=()=>{if(confirm('确认清空所有成绩、在线心跳和提交动态？名单会保留。'))fetch('/api/clear',{method:'POST'}).then(()=>refresh());};
+  $('clearBtn').onclick=()=>{if(confirm('确认清空所有成绩、在线心跳和提交动态？名单会保留。'))apiFetch('/api/clear',{method:'POST'}).then(r=>r.json()).then(d=>{if(!d.ok){alert(d.error||'清空失败');return;}refresh();});};
   $('refreshNow').onclick=()=>{setConn('loading','正在刷新...');refresh();};
   $('autoPoll').onclick=()=>{autoPoll=!autoPoll;syncPolling();};
   $('followBtn').onclick=()=>{autoFollow=!autoFollow;setFollow();if(autoFollow)refresh();};
@@ -230,6 +257,7 @@ function init(){
   $('addTaskBtn').onclick=addTask;
   $('newTaskName').addEventListener('keydown',e=>{if(e.key==='Enter')addTask();});
   syncPolling();
+  if(teacherToken)loadDashboard();else loginTeacher();
 }
 function importFile(file){
   if(!file)return;
@@ -238,7 +266,7 @@ function importFile(file){
   reader.onload=()=>{
     const bytes=new Uint8Array(reader.result);
     let bin='';for(let i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);
-    fetch('/api/roster',{method:'POST',headers:{'Content-Type':'application/json'},
+    apiFetch('/api/roster',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({name:file.name,data:btoa(bin)})})
       .then(r=>r.json()).then(d=>{
         if(!d.ok){alert('导入失败：'+d.error);return;}
@@ -249,8 +277,9 @@ function importFile(file){
   reader.readAsArrayBuffer(file);
 }
 function refresh(){
+  if(!teacherToken){setConn('err','请先输入教师管理口令');return;}
   setConn('loading','正在同步数据...');
-  fetch('/api/state?task='+encodeURIComponent(curTask),{cache:'no-store'}).then(r=>{
+  apiFetch('/api/state?task='+encodeURIComponent(curTask),{cache:'no-store'}).then(r=>{
     if(!r.ok)throw new Error('HTTP '+r.status);return r.json();
   }).then(s=>{
     if(autoFollow && s.last_score_task && s.last_score_task!==curTask &&
@@ -373,7 +402,7 @@ function openRules(){
   $('rawCount').textContent='';
   $('rulesTable').innerHTML='';
   $('rulesModal').style.display='flex';
-  fetch('/api/rules',{cache:'no-store'}).then(r=>r.json()).then(d=>{ applyRulesData(d); })
+  apiFetch('/api/rules',{cache:'no-store'}).then(r=>r.json()).then(d=>{ applyRulesData(d); })
     .catch(()=>{$('rulesMsg').textContent='读取失败：接口无响应，请稍后重试。';});
 }
 function applyRulesData(d){
@@ -524,7 +553,7 @@ function runBatch(url,body){
   }).catch(()=>setConn('err','批量批改失败'));
 }
 function exportScore(){
-  fetch('/api/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task:curTask})})
+  apiFetch('/api/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task:curTask})})
    .then(r=>r.json()).then(d=>{
      if(!d.ok){alert('导出失败：'+d.error);return;}
      const bin=atob(d.data),bytes=new Uint8Array(bin.length);

@@ -16,12 +16,15 @@ from __future__ import annotations
 
 import base64
 import functools
+import hmac
 import importlib.util
 import io
 import json
+import logging
 import os
 import posixpath
 import re
+import secrets
 import shutil
 import socket
 import struct
@@ -39,7 +42,7 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 try:
     from docx import Document
@@ -728,7 +731,7 @@ select,input{padding:6px 8px;border:1px solid #c8d5e8;border-radius:5px}
 <body>
 <div class="wrap">
 <h1>教师端数据大屏（简化界面）</h1>
-<div class="bar"><span id="status">连接中……</span></div>
+<div class="bar"><span id="status">连接中……</span><button id="authBtn" class="gray">教师授权</button></div>
 <div class="bar">
 <input type="file" id="roster" accept=".txt,.xlsx"><button id="upload">导入名单</button>
 <select id="task"></select><button id="refresh">刷新</button>
@@ -742,10 +745,14 @@ select,input{padding:6px 8px;border:1px solid #c8d5e8;border-radius:5px}
 </div>
 <script>
 const $=id=>document.getElementById(id);
+let teacherToken=sessionStorage.getItem('teacherAdminToken')||'';
 function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
-function get(u){return fetch(u).then(function(r){return r.json()})}
-function post(u,b){return fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})}).then(function(r){return r.json()})}
-function refresh(){get('/api/state?task='+encodeURIComponent($('task').value||'')).then(function(s){
+function apiFetch(u,o){o=o||{};var h=Object.assign({},o.headers||{}),had=!!teacherToken;if(teacherToken)h['X-Teacher-Token']=teacherToken;
+  return fetch(u,Object.assign({},o,{headers:h})).then(function(r){if(r.status===401&&had){teacherToken='';sessionStorage.removeItem('teacherAdminToken');alert('教师授权口令无效或已更改，请重新输入。')}return r})}
+function login(){var t=prompt('请输入教师管理口令（在教师端启动窗口查看）');if(!t)return;teacherToken=t.trim();if(!teacherToken)return;sessionStorage.setItem('teacherAdminToken',teacherToken);refresh()}
+function get(u){return apiFetch(u).then(function(r){return r.json().then(function(d){if(!r.ok)throw new Error(d.error||('HTTP '+r.status));return d})})}
+function post(u,b){return apiFetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})}).then(function(r){return r.json()})}
+function refresh(){if(!teacherToken){$('status').textContent='请先输入教师管理口令';return}get('/api/state?task='+encodeURIComponent($('task').value||'')).then(function(s){
   $('status').textContent='本机 '+s.ip+':'+s.port+' · 在线 '+s.online+' 人 · 满分 '+s.full+' 人';
   if(!$('task').options.length){$('task').innerHTML=(s.tasks||[]).map(function(t){return '<option>'+esc(t)+'</option>'}).join('')}
   $('task').value=s.task||'';
@@ -783,8 +790,10 @@ $('export').onclick=function(){post('/api/export',{task:$('task').value}).then(f
   if(!r.ok){alert(r.error||'导出失败');return}
   var a=document.createElement('a');a.href='data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,'+r.data;a.download=r.name;a.click();
 })};
-$('clear').onclick=function(){if(confirm('确定清空所有成绩？')){post('/api/clear',{}).then(refresh)}};
-refresh();setInterval(refresh,5000);
+$('clear').onclick=function(){if(confirm('确定清空所有成绩？')){post('/api/clear',{}).then(function(d){if(!d.ok){alert(d.error||'清空失败');return}refresh()})}};
+$('authBtn').onclick=login;
+if(teacherToken)refresh();else login();
+setInterval(refresh,5000);
 </script>
 </body></html>""",
 }
@@ -807,14 +816,102 @@ DATA_DIR.mkdir(exist_ok=True)
 ADDR_FILE = DATA_DIR / "teacher_addr.txt"
 IDENTITY_FILE = DATA_DIR / "student_identity.json"
 PENDING_FILE = DATA_DIR / "pending_events.json"
+STUDENT_TOKEN_FILE = DATA_DIR / "student_submission_token.txt"
+TEACHER_TOKEN_FILE = DATA_DIR / "teacher_admin_token.txt"
 TEACHER_STATE_FILE = DATA_DIR / "teacher_state.json"
 # 任务匹配规则单独存放：导入名单 / 清空成绩都不影响老师设置好的映射
 TASK_RULES_FILE = DATA_DIR / "task_rules.json"
 
+MAX_JSON_BODY = 2 * 1024 * 1024
 UDP_PORT = 8898
 HTTP_PORT = 8899
 MAGIC_ASK = b"WPS-SCORE-WHO-IS-TEACHER"
 MAGIC_ANS = b"WPS-SCORE-TEACHER-HERE"
+
+
+def load_or_create_token(path):
+    """Return a persistent random bearer token, creating it once when absent."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        token = path.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        token = secrets.token_urlsafe(32)
+        try:
+            fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            token = path.read_text(encoding="utf-8").strip()
+        else:
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                stream.write(token + "\n")
+    if not token:
+        raise RuntimeError(f"认证口令文件为空：{path}")
+    return token
+
+
+def load_student_token():
+    token = str(os.environ.get("SCORE_STUDENT_TOKEN", "")).strip()
+    if token:
+        return token
+    try:
+        return STUDENT_TOKEN_FILE.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return ""
+    except OSError:
+        logging.exception("无法读取学生成绩上报口令：%s", STUDENT_TOKEN_FILE)
+        return ""
+
+
+def _write_json_atomic(path, value):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(path.name + ".tmp")
+    try:
+        temp.write_text(json.dumps(value, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(str(temp), str(path))
+    finally:
+        if temp.exists():
+            temp.unlink()
+
+
+def read_json_request(handler):
+    """Read one bounded JSON object and send a standard error response on invalid input."""
+    raw_length = handler.headers.get("Content-Length")
+    if handler.headers.get("Transfer-Encoding"):
+        handler._send({"ok": False, "error": "不支持分块 JSON 请求。"}, status=400)
+        return None
+    if raw_length is None:
+        length = 0
+    elif not re.fullmatch(r"[0-9]+", raw_length):
+        handler._send({"ok": False, "error": "无效的 Content-Length。"}, status=400)
+        return None
+    else:
+        normalized_length = raw_length.lstrip("0") or "0"
+        limit_text = str(MAX_JSON_BODY)
+        if (len(normalized_length) > len(limit_text)
+                or (len(normalized_length) == len(limit_text) and normalized_length > limit_text)):
+            handler._send({"ok": False, "error": "请求体超过 2 MiB 限制。"}, status=413)
+            return None
+        length = int(normalized_length)
+    if length > MAX_JSON_BODY:
+        handler._send({"ok": False, "error": "请求体超过 2 MiB 限制。"}, status=413)
+        return None
+    if not length:
+        return {}
+    data = handler.rfile.read(length)
+    if len(data) != length:
+        handler._send({"ok": False, "error": "请求体长度不完整。"}, status=400)
+        return None
+    try:
+        body = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        handler._send({"ok": False, "error": "请求体不是有效的 UTF-8 JSON。"}, status=400)
+        return None
+    if not isinstance(body, dict):
+        handler._send({"ok": False, "error": "JSON 请求体必须是对象。"}, status=400)
+        return None
+    return body
+
 
 # 中文字号 -> 磅（三号=16 磅、五号=10.5 磅、小五=9 磅……）
 CN_SIZES = {
@@ -2427,9 +2524,11 @@ def http_get(url, timeout=2.0):
         return json.loads(resp.read().decode("utf-8"))
 
 
-def http_post(url, payload, timeout=2.5):
+def http_post(url, payload, timeout=2.5, headers=None):
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    req = urllib.request.Request(_url(url), data=data, headers={"Content-Type": "application/json; charset=utf-8"})
+    request_headers = {"Content-Type": "application/json; charset=utf-8"}
+    request_headers.update(headers or {})
+    req = urllib.request.Request(_url(url), data=data, headers=request_headers)
     with _OPENER.open(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
@@ -2444,8 +2543,10 @@ class TeacherClient:
 
     def __init__(self):
         self.lock = threading.Lock()
+        self.flush_lock = threading.Lock()
         self.addr = None
         self.last_error = ""
+        self.submission_token = load_student_token()
         self._discovering = threading.Lock()
         if ADDR_FILE.exists():
             try:
@@ -2640,12 +2741,17 @@ class TeacherClient:
             time.sleep(20 if self.addr else 8)
 
     def post_event(self, payload):
+        if not self.submission_token:
+            self.last_error = "缺少学生成绩上报口令，请将教师端提供的口令保存到 score_data/student_submission_token.txt。"
+            self._queue(payload)
+            return False
         addr = self.addr if self.addr and self.ping(self.addr) else self.discover()
         if not addr:
             self._queue(payload)
             return False
         try:
-            http_post(f"http://{addr}/api/event", payload)
+            http_post(f"http://{addr}/api/event", payload,
+                      headers={"X-Student-Token": self.submission_token})
             self.flush()
             return True
         except Exception as exc:
@@ -2657,35 +2763,88 @@ class TeacherClient:
         with self.lock:
             try:
                 items = json.loads(PENDING_FILE.read_text(encoding="utf-8")) if PENDING_FILE.exists() else []
-            except Exception:
-                items = []
+            except (OSError, UnicodeError, json.JSONDecodeError):
+                logging.exception("无法读取离线上报队列；保留原文件并拒绝覆盖：%s", PENDING_FILE)
+                self.last_error = "离线上报队列无法读取，未覆盖原文件。"
+                return
+            if not isinstance(items, list):
+                logging.error("离线上报队列格式无效；保留原文件：%s", PENDING_FILE)
+                self.last_error = "离线上报队列格式无效，未覆盖原文件。"
+                return
             payload = dict(payload)
             payload.setdefault("queued_at", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+            payload["_queue_id"] = secrets.token_hex(16)
             items.append(payload)
             items = items[-500:]
-            PENDING_FILE.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
+            try:
+                _write_json_atomic(PENDING_FILE, items)
+            except OSError:
+                logging.exception("无法保存离线上报队列：%s", PENDING_FILE)
+                self.last_error = "无法保存离线上报队列。"
 
     def flush(self):
+        if not self.flush_lock.acquire(blocking=False):
+            return
+        try:
+            self._flush_pending()
+        finally:
+            self.flush_lock.release()
+
+    def _flush_pending(self):
         with self.lock:
             if not PENDING_FILE.exists():
                 return
             try:
                 items = json.loads(PENDING_FILE.read_text(encoding="utf-8"))
-            except Exception:
+            except (OSError, UnicodeError, json.JSONDecodeError):
+                logging.exception("无法读取离线上报队列：%s", PENDING_FILE)
                 return
-        if not items:
+            if not isinstance(items, list):
+                logging.error("离线上报队列格式无效：%s", PENDING_FILE)
+                return
+            changed = False
+            for item in items:
+                if not isinstance(item, dict):
+                    logging.error("离线上报队列包含无效项目：%s", PENDING_FILE)
+                    return
+                if not item.get("_queue_id"):
+                    item["_queue_id"] = secrets.token_hex(16)
+                    changed = True
+            if changed:
+                _write_json_atomic(PENDING_FILE, items)
+            batch = [dict(item) for item in items]
+        if not batch:
+            return
+        if not self.submission_token:
+            self.last_error = "缺少学生成绩上报口令，离线队列仍保留。"
             return
         addr = self.addr if self.addr and self.ping(self.addr) else self.discover()
         if not addr:
             return
-        left = []
-        for item in items:
+        sent_ids = set()
+        for item in batch:
+            payload = {key: value for key, value in item.items() if key != "_queue_id"}
             try:
-                http_post(f"http://{addr}/api/event", item, timeout=2.0)
+                http_post(f"http://{addr}/api/event", payload, timeout=2.0,
+                          headers={"X-Student-Token": self.submission_token})
+                sent_ids.add(item["_queue_id"])
             except Exception:
-                left.append(item)
+                continue
         with self.lock:
-            PENDING_FILE.write_text(json.dumps(left, ensure_ascii=False, indent=1), encoding="utf-8")
+            try:
+                current = json.loads(PENDING_FILE.read_text(encoding="utf-8")) if PENDING_FILE.exists() else []
+            except (OSError, UnicodeError, json.JSONDecodeError):
+                logging.exception("无法更新离线上报队列；已发送记录可能会在下次重传：%s", PENDING_FILE)
+                return
+            if not isinstance(current, list):
+                logging.error("离线上报队列格式无效；保留原文件：%s", PENDING_FILE)
+                return
+            remaining = [item for item in current
+                         if not isinstance(item, dict) or item.get("_queue_id") not in sent_ids]
+            try:
+                _write_json_atomic(PENDING_FILE, remaining)
+            except OSError:
+                logging.exception("无法更新离线上报队列；已发送记录可能会在下次重传：%s", PENDING_FILE)
 
 
 # ---------------------------------------------------------------- 系统对话框
@@ -3344,9 +3503,9 @@ class StudentHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
 
-    def _send(self, obj, ctype="application/json; charset=utf-8"):
+    def _send(self, obj, ctype="application/json; charset=utf-8", status=200):
         data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
-        self.send_response(200)
+        self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
@@ -3354,13 +3513,7 @@ class StudentHandler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def _body(self):
-        n = int(self.headers.get("Content-Length", 0))
-        if not n:
-            return {}
-        try:
-            return json.loads(self.rfile.read(n).decode("utf-8"))
-        except Exception:
-            return {}
+        return read_json_request(self)
 
     def do_GET(self):
         path = urllib.parse.urlparse(self.path).path
@@ -3415,6 +3568,8 @@ class StudentHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         path = urllib.parse.urlparse(self.path).path
         body = self._body()
+        if body is None:
+            return
         if path == "/api/discover":
             # 学生端页面点“自动查找” / 打开页面时调用：先快速广播找一圈，找不到再后台扫网段
             addr = self.app.client.addr
@@ -3770,68 +3925,105 @@ class TeacherState:
         self._last_backup = 0.0
         self.rules = {}           # 学生端上报的任务名 -> 教师端任务名
         self.extra_tasks = []     # 老师手动新增的任务名（下拉框里也能选）
+        self._state_load_error = None
+        self._rules_load_error = None
         self.load()
         self.load_rules()
 
     def load(self):
-        if TEACHER_STATE_FILE.exists():
-            try:
-                d = json.loads(TEACHER_STATE_FILE.read_text(encoding="utf-8"))
-                self.roster_file = d.get("roster_file", "")
-                self.roster = d.get("roster", [])
-                self.scores = d.get("scores", {})
-                self.online = d.get("online", {})
-                self.events = d.get("events", [])[-200:]
-                self.batch_reports = d.get("batch_reports", {})
-                self.last_score_task = d.get("last_score_task", "")
-            except Exception:
-                pass
+        try:
+            raw_state = TEACHER_STATE_FILE.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return
+        except Exception as exc:
+            self._state_load_error = exc
+            logging.exception("无法读取教师成绩数据；禁用覆盖保存：%s", TEACHER_STATE_FILE)
+            return
+        try:
+            d = json.loads(raw_state)
+            if not isinstance(d, dict):
+                raise ValueError("state JSON 根值必须是对象")
+            for key, expected in (("roster", list), ("scores", dict), ("online", dict),
+                                  ("events", list), ("batch_reports", dict)):
+                if key in d and not isinstance(d[key], expected):
+                    raise ValueError(f"state JSON 字段 {key} 类型无效")
+            loaded = {
+                "roster_file": d.get("roster_file", ""),
+                "roster": d.get("roster", []),
+                "scores": d.get("scores", {}),
+                "online": d.get("online", {}),
+                "events": d.get("events", [])[-200:],
+                "batch_reports": d.get("batch_reports", {}),
+                "last_score_task": d.get("last_score_task", ""),
+            }
+        except Exception as exc:
+            self._state_load_error = exc
+            logging.exception("无法载入教师成绩数据；保留原文件并禁用覆盖保存：%s", TEACHER_STATE_FILE)
+            return
+        for key, value in loaded.items():
+            setattr(self, key, value)
 
     def save(self):
-        try:
-            with self.lock:
-                d = {"roster_file": self.roster_file, "roster": self.roster,
-                     "scores": self.scores, "online": self.online, "events": self.events[-200:],
-                     "batch_reports": self.batch_reports, "last_score_task": self.last_score_task,
-                     "saved_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
-                # 覆盖前先留一份备份（最多每 60 秒一次），误清空/误覆盖时还能找回上一版
-                if TEACHER_STATE_FILE.exists() and time.time() - self._last_backup > 60:
-                    try:
-                        shutil.copy2(TEACHER_STATE_FILE,
-                                     TEACHER_STATE_FILE.with_name("teacher_state.bak.json"))
-                        self._last_backup = time.time()
-                    except Exception:
-                        pass
-                TEACHER_STATE_FILE.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
-        except Exception:
-            pass
+        with self.lock:
+            if self._state_load_error is not None:
+                raise RuntimeError(
+                    "教师成绩数据载入失败，为避免覆盖可恢复文件，保存已禁用。"
+                ) from self._state_load_error
+            d = {"roster_file": self.roster_file, "roster": self.roster,
+                 "scores": self.scores, "online": self.online, "events": self.events[-200:],
+                 "batch_reports": self.batch_reports, "last_score_task": self.last_score_task,
+                 "saved_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+            # 覆盖前先留一份备份（最多每 60 秒一次），误清空/误覆盖时还能找回上一版
+            if TEACHER_STATE_FILE.exists() and time.time() - self._last_backup > 60:
+                try:
+                    shutil.copy2(TEACHER_STATE_FILE,
+                                 TEACHER_STATE_FILE.with_name("teacher_state.bak.json"))
+                    self._last_backup = time.time()
+                except OSError:
+                    logging.exception("无法更新教师成绩数据备份：%s", TEACHER_STATE_FILE)
+            _write_json_atomic(TEACHER_STATE_FILE, d)
 
     # ------------------------------------------------------------ 任务匹配规则
     def load_rules(self):
         """读取老师设置的任务匹配规则（独立文件，清空成绩/换名单都不会丢）。"""
         try:
-            if TASK_RULES_FILE.exists():
-                d = json.loads(TASK_RULES_FILE.read_text(encoding="utf-8"))
-                rules = d.get("rules") if isinstance(d, dict) else None
-                if isinstance(rules, dict):
-                    self.rules = {str(k): str(v) for k, v in rules.items() if str(k).strip()}
-                extra = d.get("extra_tasks") if isinstance(d, dict) else None
-                if isinstance(extra, list):
-                    self.extra_tasks = [str(x).strip() for x in extra if str(x).strip()]
-        except Exception:
-            pass
+            raw_rules = TASK_RULES_FILE.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return
+        except Exception as exc:
+            self._rules_load_error = exc
+            logging.exception("无法读取任务规则；禁用覆盖保存：%s", TASK_RULES_FILE)
+            return
+        try:
+            d = json.loads(raw_rules)
+            if not isinstance(d, dict):
+                raise ValueError("rules JSON 根值必须是对象")
+            rules = d.get("rules")
+            extra = d.get("extra_tasks")
+            if "rules" in d and not isinstance(rules, dict):
+                raise ValueError("rules JSON 字段 rules 类型无效")
+            if "extra_tasks" in d and not isinstance(extra, list):
+                raise ValueError("rules JSON 字段 extra_tasks 类型无效")
+            loaded_rules = ({str(k): str(v) for k, v in rules.items() if str(k).strip()}
+                            if isinstance(rules, dict) else self.rules)
+            loaded_extra = ([str(x).strip() for x in extra if str(x).strip()]
+                            if isinstance(extra, list) else self.extra_tasks)
+        except Exception as exc:
+            self._rules_load_error = exc
+            logging.exception("无法载入任务规则；保留原文件并禁用覆盖保存：%s", TASK_RULES_FILE)
+            return
+        self.rules = loaded_rules
+        self.extra_tasks = loaded_extra
 
     def save_rules(self):
-        try:
-            with self.lock:
-                TASK_RULES_FILE.parent.mkdir(parents=True, exist_ok=True)
-                TASK_RULES_FILE.write_text(
-                    json.dumps({"rules": self.rules, "extra_tasks": self.extra_tasks,
-                                "saved_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")},
-                               ensure_ascii=False, indent=1),
-                    encoding="utf-8")
-        except Exception:
-            pass
+        with self.lock:
+            if self._rules_load_error is not None:
+                raise RuntimeError(
+                    "任务规则载入失败，为避免覆盖可恢复文件，保存已禁用。"
+                ) from self._rules_load_error
+            _write_json_atomic(TASK_RULES_FILE, {
+                "rules": self.rules, "extra_tasks": self.extra_tasks,
+                "saved_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
 
     def task_list(self):
         """教师端可选任务：自动发现的任务目录 + 老师手动新增的任务名。"""
@@ -4414,13 +4606,31 @@ def save_uploaded_files(files):
     """浏览器选择文件夹时，把上传的文件按相对路径保存到临时目录。"""
     base = DATA_DIR / ("batch_upload_" + datetime.now().strftime("%Y%m%d_%H%M%S_%f"))
     base.mkdir(parents=True, exist_ok=True)
+    base = base.resolve()
     for f in files or []:
-        name = str(f.get("name", "")).replace("\\", "/")
-        parts = [p for p in Path(name).parts if p not in ("", ".", "..")]
+        if not isinstance(f, dict):
+            raise ValueError("上传文件格式无效。")
+        raw_name = str(f.get("name", "")).strip()
+        name = raw_name.replace("\\", "/")
+        windows_name = PureWindowsPath(raw_name)
+        if (not name or name.startswith("/") or windows_name.is_absolute() or windows_name.drive
+                or re.match(r"^[A-Za-z]:", raw_name)
+                or any(part == ".." for part in name.split("/"))):
+            raise ValueError(f"上传路径必须是安全的相对路径：{raw_name}")
+        parts = [p for p in name.split("/") if p not in ("", ".")]
         if not parts:
-            continue
+            raise ValueError("上传文件名不能为空。")
         target = base.joinpath(*parts)
+        try:
+            target.resolve().relative_to(base)
+        except ValueError:
+            raise ValueError(f"上传路径超出暂存目录：{raw_name}")
         target.parent.mkdir(parents=True, exist_ok=True)
+        target = target.resolve()
+        try:
+            target.relative_to(base)
+        except ValueError:
+            raise ValueError(f"上传路径超出暂存目录：{raw_name}")
         target.write_bytes(base64.b64decode(str(f.get("data", ""))))
     return base
 
@@ -4589,12 +4799,17 @@ def export_xlsx(state, task):
 
 class TeacherHandler(BaseHTTPRequestHandler):
     state: TeacherState = None
+    ADMIN_POST_PATHS = {
+        "/api/roster", "/api/export", "/api/batch/pick", "/api/batch/grade",
+        "/api/batch/upload", "/api/rules/save", "/api/tasks/add",
+        "/api/tasks/remove", "/api/assign", "/api/clear",
+    }
 
     def log_message(self, fmt, *args):
         pass
 
-    def _send_bytes(self, data, ctype="application/json; charset=utf-8", extra=None):
-        self.send_response(200)
+    def _send_bytes(self, data, ctype="application/json; charset=utf-8", extra=None, status=200):
+        self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
@@ -4603,18 +4818,30 @@ class TeacherHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def _send(self, obj):
-        self._send_bytes(json.dumps(obj, ensure_ascii=False).encode("utf-8"))
+    def _send(self, obj, status=200):
+        self._send_bytes(json.dumps(obj, ensure_ascii=False).encode("utf-8"), status=status)
 
     def _body(self):
-        n = int(self.headers.get("Content-Length", 0))
-        try:
-            return json.loads(self.rfile.read(n).decode("utf-8")) if n else {}
-        except Exception:
-            return {}
+        return read_json_request(self)
+
+    def _authorized(self, header_name, expected):
+        supplied = self.headers.get(header_name, "")
+        if expected and supplied and hmac.compare_digest(str(supplied), str(expected)):
+            return True
+        self._send({"ok": False, "error": "未授权或口令无效。"}, status=401)
+        return False
 
     def do_GET(self):
         u = urllib.parse.urlparse(self.path)
+        if u.path in ("/api/state", "/api/rules") and not self._authorized(
+                "X-Teacher-Token", getattr(self.state, "admin_token", "")):
+            return
+        if u.path == "/api/state" and self.state._state_load_error is not None:
+            return self._send({"ok": False, "error": "教师成绩数据载入失败，已禁止覆盖保存。"},
+                              status=503)
+        if u.path == "/api/rules" and self.state._rules_load_error is not None:
+            return self._send({"ok": False, "error": "任务规则载入失败，已禁止覆盖保存。"},
+                              status=503)
         q = urllib.parse.parse_qs(u.query)
         tasks = self.state.task_list()
         if u.path == "/api/ping":
@@ -4634,10 +4861,26 @@ class TeacherHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         u = urllib.parse.urlparse(self.path)
+        if u.path == "/api/event":
+            if not self._authorized("X-Student-Token",
+                                    getattr(self.state, "student_token", "")):
+                return
+        elif u.path in self.ADMIN_POST_PATHS:
+            if not self._authorized("X-Teacher-Token",
+                                    getattr(self.state, "admin_token", "")):
+                return
+        else:
+            return self._send({"error": "not found"}, status=404)
         body = self._body()
+        if body is None:
+            return
         if u.path == "/api/event":
             ip = self.client_address[0]
-            return self._send(self.state.event(body, ip))
+            try:
+                return self._send(self.state.event(body, ip))
+            except Exception as exc:
+                logging.exception("保存学生成绩事件失败")
+                return self._send({"ok": False, "error": f"保存成绩失败：{exc}"}, status=500)
         if u.path == "/api/roster":
             try:
                 name = Path(str(body.get("name", "名单.txt"))).name
@@ -4648,7 +4891,8 @@ class TeacherHandler(BaseHTTPRequestHandler):
                 return self._send({"ok": True, "rows": rows, "name": name,
                                    "notice": "旧成绩、在线心跳和提交记录已清空。"})
             except Exception as exc:
-                return self._send({"ok": False, "error": str(exc)})
+                return self._send({"ok": False, "error": str(exc)},
+                                  status=500 if isinstance(exc, (OSError, RuntimeError)) else 200)
         if u.path == "/api/export":
             try:
                 task = str(body.get("task") or (self.state.task_list() or [""])[0])
@@ -4656,7 +4900,8 @@ class TeacherHandler(BaseHTTPRequestHandler):
                 return self._send({"ok": True, "name": filename,
                                    "data": base64.b64encode(data).decode("ascii")})
             except Exception as exc:
-                return self._send({"ok": False, "error": str(exc)})
+                return self._send({"ok": False, "error": str(exc)},
+                                  status=500 if isinstance(exc, (OSError, RuntimeError)) else 200)
         if u.path == "/api/batch/pick":
             folder, err = choose_directory_dialog(None, "请选择代表班级的文件夹（内含学生 DOCX 文件）")
             if err:
@@ -4671,7 +4916,8 @@ class TeacherHandler(BaseHTTPRequestHandler):
                 report = grade_folder(self.state, folder, task)
                 return self._send({"ok": True, "report": report})
             except Exception as exc:
-                return self._send({"ok": False, "error": str(exc)})
+                return self._send({"ok": False, "error": str(exc)},
+                                  status=500 if isinstance(exc, (OSError, RuntimeError)) else 200)
         if u.path == "/api/batch/upload":
             try:
                 task = str(body.get("task") or (self.state.task_list() or [""])[0])
@@ -4679,7 +4925,8 @@ class TeacherHandler(BaseHTTPRequestHandler):
                 report = grade_folder(self.state, folder, task)
                 return self._send({"ok": True, "report": report})
             except Exception as exc:
-                return self._send({"ok": False, "error": str(exc)})
+                return self._send({"ok": False, "error": str(exc)},
+                                  status=500 if isinstance(exc, (OSError, RuntimeError)) else 200)
         if u.path == "/api/rules/save":
             try:
                 rules = body.get("rules")
@@ -4709,7 +4956,8 @@ class TeacherHandler(BaseHTTPRequestHandler):
                                    "extra_tasks": list(self.state.extra_tasks),
                                    "tasks": tlist, "raw_tasks": raws})
             except Exception as exc:
-                return self._send({"ok": False, "error": str(exc)})
+                return self._send({"ok": False, "error": str(exc)},
+                                  status=500 if isinstance(exc, (OSError, RuntimeError)) else 200)
         if u.path == "/api/tasks/add":
             try:
                 name = str(body.get("name", "")).strip()
@@ -4723,7 +4971,8 @@ class TeacherHandler(BaseHTTPRequestHandler):
                 return self._send({"ok": True, "tasks": tlist, "raw_tasks": raws,
                                    "extra_tasks": list(self.state.extra_tasks)})
             except Exception as exc:
-                return self._send({"ok": False, "error": str(exc)})
+                return self._send({"ok": False, "error": str(exc)},
+                                  status=500 if isinstance(exc, (OSError, RuntimeError)) else 200)
         if u.path == "/api/tasks/remove":
             try:
                 name = str(body.get("name", "")).strip()
@@ -4737,7 +4986,8 @@ class TeacherHandler(BaseHTTPRequestHandler):
                 return self._send({"ok": True, "tasks": tlist, "raw_tasks": raws,
                                    "extra_tasks": list(self.state.extra_tasks)})
             except Exception as exc:
-                return self._send({"ok": False, "error": str(exc)})
+                return self._send({"ok": False, "error": str(exc)},
+                                  status=500 if isinstance(exc, (OSError, RuntimeError)) else 200)
         if u.path == "/api/assign":
             # 老师把“名单外”的成绩手动指定给名单里的某个学生
             try:
@@ -4746,17 +4996,22 @@ class TeacherHandler(BaseHTTPRequestHandler):
                                               str(body.get("name", "")))
                 return self._send(res)
             except Exception as exc:
-                return self._send({"ok": False, "error": str(exc)})
+                return self._send({"ok": False, "error": str(exc)},
+                                  status=500 if isinstance(exc, (OSError, RuntimeError)) else 200)
         if u.path == "/api/clear":
-            with self.state.lock:
-                self.state.scores = {}
-                self.state.online = {}
-                self.state.events = []          # 同步清掉下方的实时提交动态（含心跳）
-                self.state.batch_reports = {}
-                self.state.last_score_task = ""
-                self.state.save()
+            try:
+                with self.state.lock:
+                    self.state.scores = {}
+                    self.state.online = {}
+                    self.state.events = []          # 同步清掉下方的实时提交动态（含心跳）
+                    self.state.batch_reports = {}
+                    self.state.last_score_task = ""
+                    self.state.save()
+            except Exception as exc:
+                logging.exception("清空成绩时保存失败")
+                return self._send({"ok": False, "error": f"保存成绩失败：{exc}"}, status=500)
             return self._send({"ok": True})
-        self._send({"error": "not found"})
+        self._send({"error": "not found"}, status=404)
 
 
 def udp_announce(stop):
@@ -4792,6 +5047,8 @@ def udp_announce(stop):
 
 def run_teacher_app():
     state = TeacherState()
+    state.admin_token = load_or_create_token(TEACHER_TOKEN_FILE)
+    state.student_token = load_or_create_token(STUDENT_TOKEN_FILE)
     tasks = state.task_list()
     handler = bind_handler(TeacherHandler, state=state)
     server = ThreadingHTTPServer(("0.0.0.0", HTTP_PORT), handler)
@@ -4805,6 +5062,8 @@ def run_teacher_app():
     print(f"  学生端访问：http://{ip}:{HTTP_PORT}/  （需在学生评分程序中自动上报，无需手动打开）")
     print(f"  已发现任务：{', '.join(tasks) if tasks else '（暂无任务目录）'}")
     print("  名单文件与成绩保存在 score_data 目录，关闭此窗口即停止服务。")
+    print(f"  教师管理口令（勿分享）：{state.admin_token}")
+    print(f"  学生上报口令（分发到学生端 score_data/student_submission_token.txt）：{state.student_token}")
     if not (WEB_DIR / "教师端.html").is_file():
         print("  [提示] 未找到 score_web/教师端.html，已启用内置简化界面。")
     print("=" * 64)
