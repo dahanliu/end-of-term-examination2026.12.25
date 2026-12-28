@@ -51,21 +51,20 @@ class UploadPathTests(unittest.TestCase):
 
 
 class BundledCoreTests(unittest.TestCase):
-    def test_student_bundle_uses_configured_token_and_rejects_absolute_paths(self):
+    def test_student_bundle_needs_no_token_and_rejects_absolute_paths(self):
         temp = tempfile.TemporaryDirectory()
         try:
             old_values = {
                 name: getattr(bundled_core, name)
-                for name in ("DATA_DIR", "ADDR_FILE", "PENDING_FILE", "STUDENT_TOKEN_FILE")
+                for name in ("DATA_DIR", "ADDR_FILE", "PENDING_FILE")
             }
             data_dir = Path(temp.name)
             bundled_core.DATA_DIR = data_dir
             bundled_core.ADDR_FILE = data_dir / "teacher_addr.txt"
             bundled_core.PENDING_FILE = data_dir / "pending.json"
-            bundled_core.STUDENT_TOKEN_FILE = data_dir / "student_token.txt"
-            with mock.patch.dict("os.environ", {"SCORE_STUDENT_TOKEN": "bundle-token"}):
+            with mock.patch.dict("os.environ", {}, clear=True):
                 client = bundled_core.TeacherClient()
-            self.assertEqual(client.submission_token, "bundle-token")
+            self.assertFalse(hasattr(client, "submission_token"))
             with self.assertRaises(ValueError):
                 bundled_core.save_uploaded_files([{
                     "name": r"C:\evil\student.docx",
@@ -81,17 +80,13 @@ class QueueFlushTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.old_pending = core.PENDING_FILE
-        self.old_student_token_file = core.STUDENT_TOKEN_FILE
         core.PENDING_FILE = Path(self.temp.name) / "pending.json"
-        core.STUDENT_TOKEN_FILE = Path(self.temp.name) / "student_token.txt"
         self.client = core.TeacherClient()
-        self.client.submission_token = "student-secret"
         self.client.addr = "teacher:8899"
         self.client.ping = lambda addr, timeout=1.0: True
 
     def tearDown(self):
         core.PENDING_FILE = self.old_pending
-        core.STUDENT_TOKEN_FILE = self.old_student_token_file
         self.temp.cleanup()
 
     def test_flush_preserves_events_queued_during_post(self):
@@ -178,8 +173,7 @@ class HandlerTests(unittest.TestCase):
         core.TEACHER_STATE_FILE = Path(self.temp.name) / "teacher_state.json"
         core.TASK_RULES_FILE = Path(self.temp.name) / "task_rules.json"
         self.state = core.TeacherState()
-        self.state.admin_token = "teacher-secret"
-        self.state.student_token = "student-secret"
+        self.state.teacher_network = core.ipaddress.IPv4Network("127.0.0.0/8")
         self.state.roster = [{"序号": "1", "姓名": "张三"}]
         self.state.save = lambda: None
         self.server = core.ThreadingHTTPServer(
@@ -206,15 +200,12 @@ class HandlerTests(unittest.TestCase):
         except HTTPError as exc:
             return exc.code, json.loads(exc.read().decode("utf-8"))
 
-    def test_admin_routes_require_teacher_token_and_student_events_require_student_token(self):
-        status, _ = self.request("GET", "/api/state")
-        self.assertEqual(status, 401)
+    def test_local_teacher_routes_and_same_subnet_events_need_no_tokens(self):
+        status, state = self.request("GET", "/api/state")
+        self.assertEqual(status, 200)
+        self.assertIn("rows", state)
         status, _ = self.request("GET", "/api/rules")
-        self.assertEqual(status, 401)
-        for path in core.TeacherHandler.ADMIN_POST_PATHS:
-            with self.subTest(path=path):
-                status, _ = self.request("POST", path, b"{}")
-                self.assertEqual(status, 401)
+        self.assertEqual(status, 200)
 
         event = json.dumps({
             "type": "score", "sid": "1", "name": "张三",
@@ -222,32 +213,55 @@ class HandlerTests(unittest.TestCase):
         }).encode("utf-8")
         status, _ = self.request("POST", "/api/event", event,
                                  {"Content-Type": "application/json"})
-        self.assertEqual(status, 401)
-        self.assertFalse(self.state.events)
-
-        status, result = self.request(
-            "POST", "/api/event", event,
-            {"Content-Type": "application/json", "X-Student-Token": "student-secret"},
-        )
         self.assertEqual(status, 200)
-        self.assertTrue(result["ok"])
         self.assertEqual(len(self.state.events), 1)
 
-        status, result = self.request(
-            "POST", "/api/clear", b"{}",
-            {"Content-Type": "application/json", "X-Teacher-Token": "teacher-secret"},
-        )
+        status, result = self.request("POST", "/api/clear", b"{}",
+                                      {"Content-Type": "application/json"})
         self.assertEqual(status, 200)
         self.assertTrue(result["ok"])
         self.assertFalse(self.state.events)
 
+    def test_event_rejected_outside_teacher_subnet(self):
+        self.state.teacher_network = core.ipaddress.IPv4Network("192.168.1.0/24")
+        event = json.dumps({
+            "type": "score", "sid": "1", "name": "张三",
+            "task": "test", "score": 8, "total": 10,
+        }).encode("utf-8")
+        status, result = self.request("POST", "/api/event", event,
+                                     {"Content-Type": "application/json"})
+        self.assertEqual(status, 403)
+        self.assertIn("网段", result["error"])
+        self.assertFalse(self.state.events)
+
+    def test_subnet_match_uses_network_mask_not_octet_prefix(self):
+        network = core.ipaddress.IPv4Network("192.168.0.0/23")
+        self.assertTrue(core.is_on_teacher_subnet("192.168.1.240", network))
+        self.assertFalse(core.is_on_teacher_subnet("192.168.2.1", network))
+        self.assertFalse(core.is_on_teacher_subnet("not-an-ip", network))
+
+    def test_detects_the_default_route_interface_subnet(self):
+        with mock.patch.object(core, "local_lan_ip", return_value="192.168.1.100"), \
+             mock.patch.object(core, "lan_interfaces",
+                               return_value=[("192.168.1.100", "255.255.255.0")]):
+            self.assertEqual(core.teacher_lan_network(),
+                             core.ipaddress.IPv4Network("192.168.1.0/24"))
+
+    def test_admin_routes_reject_non_loopback_callers(self):
+        with mock.patch.object(core, "is_loopback_address", return_value=False):
+            status, _ = self.request("GET", "/api/state")
+            self.assertEqual(status, 403)
+            status, _ = self.request("POST", "/api/clear", b"{}",
+                                     {"Content-Type": "application/json"})
+            self.assertEqual(status, 403)
+
     def test_request_body_limit_and_invalid_content_length(self):
-        token = {"Content-Type": "application/json", "X-Teacher-Token": "teacher-secret"}
+        headers = {"Content-Type": "application/json"}
         exact_limit = b"{}" + b" " * (core.MAX_JSON_BODY - 2)
-        status, _ = self.request("POST", "/api/clear", exact_limit, token)
+        status, _ = self.request("POST", "/api/clear", exact_limit, headers)
         self.assertEqual(status, 200)
 
-        status, _ = self.request("POST", "/api/clear", b" " * (core.MAX_JSON_BODY + 1), token)
+        status, _ = self.request("POST", "/api/clear", b" " * (core.MAX_JSON_BODY + 1), headers)
         self.assertEqual(status, 413)
 
         for content_length, expected in (("-1", 400), ("+1", 400), ("nope", 400),
@@ -257,7 +271,6 @@ class HandlerTests(unittest.TestCase):
             )
             connection.putrequest("POST", "/api/clear")
             connection.putheader("Content-Type", "application/json")
-            connection.putheader("X-Teacher-Token", "teacher-secret")
             connection.putheader("Content-Length", content_length)
             connection.endheaders()
             response = connection.getresponse()
@@ -279,7 +292,7 @@ class HandlerTests(unittest.TestCase):
     def test_malformed_json_is_rejected(self):
         status, _ = self.request(
             "POST", "/api/clear", b"{bad",
-            {"Content-Type": "application/json", "X-Teacher-Token": "teacher-secret"},
+            {"Content-Type": "application/json"},
         )
         self.assertEqual(status, 400)
 
@@ -288,7 +301,7 @@ class HandlerTests(unittest.TestCase):
         with self.assertLogs(level="ERROR"):
             status, result = self.request(
                 "POST", "/api/clear", b"{}",
-                {"Content-Type": "application/json", "X-Teacher-Token": "teacher-secret"},
+                {"Content-Type": "application/json"},
             )
         self.assertEqual(status, 500)
         self.assertFalse(result["ok"])
