@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import base64
 import functools
-import hmac
+import ipaddress
 import importlib.util
 import io
 import json
@@ -731,7 +731,7 @@ select,input{padding:6px 8px;border:1px solid #c8d5e8;border-radius:5px}
 <body>
 <div class="wrap">
 <h1>教师端数据大屏（简化界面）</h1>
-<div class="bar"><span id="status">连接中……</span><button id="authBtn" class="gray">教师授权</button></div>
+<div class="bar"><span id="status">连接中……</span></div>
 <div class="bar">
 <input type="file" id="roster" accept=".txt,.xlsx"><button id="upload">导入名单</button>
 <select id="task"></select><button id="refresh">刷新</button>
@@ -745,14 +745,11 @@ select,input{padding:6px 8px;border:1px solid #c8d5e8;border-radius:5px}
 </div>
 <script>
 const $=id=>document.getElementById(id);
-let teacherToken=sessionStorage.getItem('teacherAdminToken')||'';
 function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
-function apiFetch(u,o){o=o||{};var h=Object.assign({},o.headers||{}),had=!!teacherToken;if(teacherToken)h['X-Teacher-Token']=teacherToken;
-  return fetch(u,Object.assign({},o,{headers:h})).then(function(r){if(r.status===401&&had){teacherToken='';sessionStorage.removeItem('teacherAdminToken');alert('教师授权口令无效或已更改，请重新输入。')}return r})}
-function login(){var t=prompt('请输入教师管理口令（在教师端启动窗口查看）');if(!t)return;teacherToken=t.trim();if(!teacherToken)return;sessionStorage.setItem('teacherAdminToken',teacherToken);refresh()}
+function apiFetch(u,o){return fetch(u,o||{})}
 function get(u){return apiFetch(u).then(function(r){return r.json().then(function(d){if(!r.ok)throw new Error(d.error||('HTTP '+r.status));return d})})}
 function post(u,b){return apiFetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})}).then(function(r){return r.json()})}
-function refresh(){if(!teacherToken){$('status').textContent='请先输入教师管理口令';return}get('/api/state?task='+encodeURIComponent($('task').value||'')).then(function(s){
+function refresh(){get('/api/state?task='+encodeURIComponent($('task').value||'')).then(function(s){
   $('status').textContent='本机 '+s.ip+':'+s.port+' · 在线 '+s.online+' 人 · 满分 '+s.full+' 人';
   if(!$('task').options.length){$('task').innerHTML=(s.tasks||[]).map(function(t){return '<option>'+esc(t)+'</option>'}).join('')}
   $('task').value=s.task||'';
@@ -791,8 +788,7 @@ $('export').onclick=function(){post('/api/export',{task:$('task').value}).then(f
   var a=document.createElement('a');a.href='data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,'+r.data;a.download=r.name;a.click();
 })};
 $('clear').onclick=function(){if(confirm('确定清空所有成绩？')){post('/api/clear',{}).then(function(d){if(!d.ok){alert(d.error||'清空失败');return}refresh()})}};
-$('authBtn').onclick=login;
-if(teacherToken)refresh();else login();
+refresh();
 setInterval(refresh,5000);
 </script>
 </body></html>""",
@@ -816,8 +812,6 @@ DATA_DIR.mkdir(exist_ok=True)
 ADDR_FILE = DATA_DIR / "teacher_addr.txt"
 IDENTITY_FILE = DATA_DIR / "student_identity.json"
 PENDING_FILE = DATA_DIR / "pending_events.json"
-STUDENT_TOKEN_FILE = DATA_DIR / "student_submission_token.txt"
-TEACHER_TOKEN_FILE = DATA_DIR / "teacher_admin_token.txt"
 TEACHER_STATE_FILE = DATA_DIR / "teacher_state.json"
 # 任务匹配规则单独存放：导入名单 / 清空成绩都不影响老师设置好的映射
 TASK_RULES_FILE = DATA_DIR / "task_rules.json"
@@ -827,39 +821,6 @@ UDP_PORT = 8898
 HTTP_PORT = 8899
 MAGIC_ASK = b"WPS-SCORE-WHO-IS-TEACHER"
 MAGIC_ANS = b"WPS-SCORE-TEACHER-HERE"
-
-
-def load_or_create_token(path):
-    """Return a persistent random bearer token, creating it once when absent."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        token = path.read_text(encoding="utf-8").strip()
-    except FileNotFoundError:
-        token = secrets.token_urlsafe(32)
-        try:
-            fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        except FileExistsError:
-            token = path.read_text(encoding="utf-8").strip()
-        else:
-            with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                stream.write(token + "\n")
-    if not token:
-        raise RuntimeError(f"认证口令文件为空：{path}")
-    return token
-
-
-def load_student_token():
-    token = str(os.environ.get("SCORE_STUDENT_TOKEN", "")).strip()
-    if token:
-        return token
-    try:
-        return STUDENT_TOKEN_FILE.read_text(encoding="utf-8").strip()
-    except FileNotFoundError:
-        return ""
-    except OSError:
-        logging.exception("无法读取学生成绩上报口令：%s", STUDENT_TOKEN_FILE)
-        return ""
 
 
 def _write_json_atomic(path, value):
@@ -2330,6 +2291,36 @@ def local_lan_ip():
         return "127.0.0.1"
 
 
+def teacher_lan_network():
+    """Return the connected IPv4 subnet used by the teacher's default LAN route."""
+    host_ip = local_lan_ip()
+    if host_ip == "127.0.0.1":
+        return None
+    for address, mask in lan_interfaces():
+        if address == host_ip:
+            try:
+                return ipaddress.IPv4Network(f"{address}/{mask}", strict=False)
+            except ValueError:
+                return None
+    return None
+
+
+def is_loopback_address(address):
+    try:
+        return ipaddress.ip_address(address).is_loopback
+    except ValueError:
+        return False
+
+
+def is_on_teacher_subnet(address, network):
+    if network is None:
+        return False
+    try:
+        return ipaddress.ip_address(address) in network
+    except ValueError:
+        return False
+
+
 def _ip_int(text):
     parts = [int(p) for p in str(text).split(".")]
     if len(parts) != 4:
@@ -2546,7 +2537,6 @@ class TeacherClient:
         self.flush_lock = threading.Lock()
         self.addr = None
         self.last_error = ""
-        self.submission_token = load_student_token()
         self._discovering = threading.Lock()
         if ADDR_FILE.exists():
             try:
@@ -2741,17 +2731,12 @@ class TeacherClient:
             time.sleep(20 if self.addr else 8)
 
     def post_event(self, payload):
-        if not self.submission_token:
-            self.last_error = "缺少学生成绩上报口令，请将教师端提供的口令保存到 score_data/student_submission_token.txt。"
-            self._queue(payload)
-            return False
         addr = self.addr if self.addr and self.ping(self.addr) else self.discover()
         if not addr:
             self._queue(payload)
             return False
         try:
-            http_post(f"http://{addr}/api/event", payload,
-                      headers={"X-Student-Token": self.submission_token})
+            http_post(f"http://{addr}/api/event", payload)
             self.flush()
             return True
         except Exception as exc:
@@ -2815,9 +2800,6 @@ class TeacherClient:
             batch = [dict(item) for item in items]
         if not batch:
             return
-        if not self.submission_token:
-            self.last_error = "缺少学生成绩上报口令，离线队列仍保留。"
-            return
         addr = self.addr if self.addr and self.ping(self.addr) else self.discover()
         if not addr:
             return
@@ -2825,8 +2807,7 @@ class TeacherClient:
         for item in batch:
             payload = {key: value for key, value in item.items() if key != "_queue_id"}
             try:
-                http_post(f"http://{addr}/api/event", payload, timeout=2.0,
-                          headers={"X-Student-Token": self.submission_token})
+                http_post(f"http://{addr}/api/event", payload, timeout=2.0)
                 sent_ids.add(item["_queue_id"])
             except Exception:
                 continue
@@ -4824,17 +4805,24 @@ class TeacherHandler(BaseHTTPRequestHandler):
     def _body(self):
         return read_json_request(self)
 
-    def _authorized(self, header_name, expected):
-        supplied = self.headers.get(header_name, "")
-        if expected and supplied and hmac.compare_digest(str(supplied), str(expected)):
+    def _teacher_local_request(self):
+        if is_loopback_address(self.client_address[0]):
             return True
-        self._send({"ok": False, "error": "未授权或口令无效。"}, status=401)
+        self._send({"ok": False, "error": "教师管理接口仅允许在教师电脑本机访问。"},
+                   status=403)
+        return False
+
+    def _student_on_teacher_subnet(self):
+        network = getattr(self.state, "teacher_network", None)
+        if is_on_teacher_subnet(self.client_address[0], network):
+            return True
+        self._send({"ok": False, "error": "成绩上报仅允许来自教师电脑所在局域网网段。"},
+                   status=403)
         return False
 
     def do_GET(self):
         u = urllib.parse.urlparse(self.path)
-        if u.path in ("/api/state", "/api/rules") and not self._authorized(
-                "X-Teacher-Token", getattr(self.state, "admin_token", "")):
+        if u.path in ("/api/state", "/api/rules") and not self._teacher_local_request():
             return
         if u.path == "/api/state" and self.state._state_load_error is not None:
             return self._send({"ok": False, "error": "教师成绩数据载入失败，已禁止覆盖保存。"},
@@ -4862,12 +4850,10 @@ class TeacherHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         u = urllib.parse.urlparse(self.path)
         if u.path == "/api/event":
-            if not self._authorized("X-Student-Token",
-                                    getattr(self.state, "student_token", "")):
+            if not self._student_on_teacher_subnet():
                 return
         elif u.path in self.ADMIN_POST_PATHS:
-            if not self._authorized("X-Teacher-Token",
-                                    getattr(self.state, "admin_token", "")):
+            if not self._teacher_local_request():
                 return
         else:
             return self._send({"error": "not found"}, status=404)
@@ -5047,8 +5033,7 @@ def udp_announce(stop):
 
 def run_teacher_app():
     state = TeacherState()
-    state.admin_token = load_or_create_token(TEACHER_TOKEN_FILE)
-    state.student_token = load_or_create_token(STUDENT_TOKEN_FILE)
+    state.teacher_network = teacher_lan_network()
     tasks = state.task_list()
     handler = bind_handler(TeacherHandler, state=state)
     server = ThreadingHTTPServer(("0.0.0.0", HTTP_PORT), handler)
@@ -5060,10 +5045,10 @@ def run_teacher_app():
     print("  教师端数据大屏已启动")
     print(f"  本机访问：http://127.0.0.1:{HTTP_PORT}/")
     print(f"  学生端访问：http://{ip}:{HTTP_PORT}/  （需在学生评分程序中自动上报，无需手动打开）")
+    print(f"  成绩上报网段：{state.teacher_network or '无法检测；当前拒绝所有学生端上报'}")
     print(f"  已发现任务：{', '.join(tasks) if tasks else '（暂无任务目录）'}")
     print("  名单文件与成绩保存在 score_data 目录，关闭此窗口即停止服务。")
-    print(f"  教师管理口令（勿分享）：{state.admin_token}")
-    print(f"  学生上报口令（分发到学生端 score_data/student_submission_token.txt）：{state.student_token}")
+    print("  教师管理功能仅能从教师电脑本机打开的大屏使用。")
     if not (WEB_DIR / "教师端.html").is_file():
         print("  [提示] 未找到 score_web/教师端.html，已启用内置简化界面。")
     print("=" * 64)

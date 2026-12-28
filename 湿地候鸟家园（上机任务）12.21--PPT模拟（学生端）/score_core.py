@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import base64
 import functools
-import hmac
+import ipaddress
 import importlib.util
 import io
 import json
@@ -651,7 +651,7 @@ h2{font-size:16px;margin:0 0 10px}
 <label>学生序号 <input id="sid" maxlength="20"></label>
 <label>姓名 <input id="sname" maxlength="20"></label>
 <button id="save">保存信息</button>
-<button id="openDoc">打开作答文档</button>
+<button id="openDoc">打开作答文档...</button>
 <span id="sync">数据上报：—</span>
 </div>
 <div id="notice" style="color:#9a5b00;margin-top:8px"></div>
@@ -688,6 +688,8 @@ function draw(){
   if(k&&S.results&&S.results[k]){
     var c=(S.checks||[]).filter(function(x){return x.key===k})[0],r=S.results[k];
     $('detail').innerHTML='<h3>'+esc(c?c.title:k)+'</h3><div>'+(c&&c.req?c.req.map(esc).join('<br>'):'')+
+      ((c&&c.images&&c.images.length)?'<div>'+c.images.map(function(im){return '<img src="/api/asset?f='+
+        encodeURIComponent(im.file)+'" style="max-width:78%;max-height:120px;margin:8px 4px 0;border:1px solid #e4ecf8;border-radius:6px;background:#fff;padding:4px">'}).join('')+'</div>':'')+
       '</div><p><b>反馈：</b>'+esc(r.feedback)+'</p>';
   }
 }
@@ -698,8 +700,12 @@ function openFile(f,isDoc){post('/api/open',{file:f,choose:!!isDoc,sid:$('sid').
 $('save').onclick=save;
 $('gradeAll').onclick=function(){grade('all')};
 // 按钮名称固定不变：点它总是弹出文件对话框，由学生在工作目录里自己选作答文件
-$('openDoc').textContent='打开作答文档';
-$('openDoc').onclick=function(){openFile('',true)};
+$('openDoc').textContent='打开作答文档...';
+$('openDoc').onclick=function(){
+  post('/api/pick',{sid:$('sid').value,name:$('sname').value}).then(function(r){
+    alert(r.message||'');if(r.state){S=r.state;draw()}
+  })
+};
 draw();
 </script>
 </body></html>""",
@@ -725,7 +731,7 @@ select,input{padding:6px 8px;border:1px solid #c8d5e8;border-radius:5px}
 <body>
 <div class="wrap">
 <h1>教师端数据大屏（简化界面）</h1>
-<div class="bar"><span id="status">连接中……</span><button id="authBtn" class="gray">教师授权</button></div>
+<div class="bar"><span id="status">连接中……</span></div>
 <div class="bar">
 <input type="file" id="roster" accept=".txt,.xlsx"><button id="upload">导入名单</button>
 <select id="task"></select><button id="refresh">刷新</button>
@@ -739,14 +745,11 @@ select,input{padding:6px 8px;border:1px solid #c8d5e8;border-radius:5px}
 </div>
 <script>
 const $=id=>document.getElementById(id);
-let teacherToken=sessionStorage.getItem('teacherAdminToken')||'';
 function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
-function apiFetch(u,o){o=o||{};var h=Object.assign({},o.headers||{}),had=!!teacherToken;if(teacherToken)h['X-Teacher-Token']=teacherToken;
-  return fetch(u,Object.assign({},o,{headers:h})).then(function(r){if(r.status===401&&had){teacherToken='';sessionStorage.removeItem('teacherAdminToken');alert('教师授权口令无效或已更改，请重新输入。')}return r})}
-function login(){var t=prompt('请输入教师管理口令（在教师端启动窗口查看）');if(!t)return;teacherToken=t.trim();if(!teacherToken)return;sessionStorage.setItem('teacherAdminToken',teacherToken);refresh()}
+function apiFetch(u,o){return fetch(u,o||{})}
 function get(u){return apiFetch(u).then(function(r){return r.json().then(function(d){if(!r.ok)throw new Error(d.error||('HTTP '+r.status));return d})})}
 function post(u,b){return apiFetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})}).then(function(r){return r.json()})}
-function refresh(){if(!teacherToken){$('status').textContent='请先输入教师管理口令';return}get('/api/state?task='+encodeURIComponent($('task').value||'')).then(function(s){
+function refresh(){get('/api/state?task='+encodeURIComponent($('task').value||'')).then(function(s){
   $('status').textContent='本机 '+s.ip+':'+s.port+' · 在线 '+s.online+' 人 · 满分 '+s.full+' 人';
   if(!$('task').options.length){$('task').innerHTML=(s.tasks||[]).map(function(t){return '<option>'+esc(t)+'</option>'}).join('')}
   $('task').value=s.task||'';
@@ -759,7 +762,8 @@ function renderBatch(rep){
   if(!rep){$('batchPanel').style.display='none';return}
   $('batchPanel').style.display='block';
   $('batchMeta').textContent='批量批改反馈 · '+rep.task+' · '+rep.time;
-  $('batchSummary').innerHTML='共批改 DOCX '+rep.docx_count+' 个：匹配 '+rep.matched_count+' 人，未匹配 '+rep.unmatched_count+' 个，未批改 '+rep.skipped_count+' 个。<br>'+esc((rep.summary||{}).text||'')+'<br>'+esc((rep.summary||{}).advice||'');
+  $('batchSummary').innerHTML='共批改 DOCX '+rep.docx_count+' 个：匹配 '+rep.matched_count+' 人，未匹配 '+rep.unmatched_count+' 个，未批改 '+rep.skipped_count+' 个。'+
+    (rep.superseded_count?'同人多文件已按最高分取成绩 '+rep.superseded_count+' 个。':'')+'<br>'+esc((rep.summary||{}).text||'')+'<br>'+esc((rep.summary||{}).advice||'');
   $('batchUnmatched').innerHTML=(rep.unmatched||[]).map(function(u){return '<div>'+esc(u.label)+'<span class="tip">'+esc(u.feedback||'')+esc(u.advice||'')+'</span></div>'}).join('')||'未匹配文件：无';
   $('batchSkipped').innerHTML='未批改文件：'+((rep.skipped||[]).map(function(f){return esc(f.file)}).join('、')||'无');
 }
@@ -784,8 +788,7 @@ $('export').onclick=function(){post('/api/export',{task:$('task').value}).then(f
   var a=document.createElement('a');a.href='data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,'+r.data;a.download=r.name;a.click();
 })};
 $('clear').onclick=function(){if(confirm('确定清空所有成绩？')){post('/api/clear',{}).then(function(d){if(!d.ok){alert(d.error||'清空失败');return}refresh()})}};
-$('authBtn').onclick=login;
-if(teacherToken)refresh();else login();
+refresh();
 setInterval(refresh,5000);
 </script>
 </body></html>""",
@@ -809,8 +812,6 @@ DATA_DIR.mkdir(exist_ok=True)
 ADDR_FILE = DATA_DIR / "teacher_addr.txt"
 IDENTITY_FILE = DATA_DIR / "student_identity.json"
 PENDING_FILE = DATA_DIR / "pending_events.json"
-STUDENT_TOKEN_FILE = DATA_DIR / "student_submission_token.txt"
-TEACHER_TOKEN_FILE = DATA_DIR / "teacher_admin_token.txt"
 TEACHER_STATE_FILE = DATA_DIR / "teacher_state.json"
 # 任务匹配规则单独存放：导入名单 / 清空成绩都不影响老师设置好的映射
 TASK_RULES_FILE = DATA_DIR / "task_rules.json"
@@ -820,39 +821,6 @@ UDP_PORT = 8898
 HTTP_PORT = 8899
 MAGIC_ASK = b"WPS-SCORE-WHO-IS-TEACHER"
 MAGIC_ANS = b"WPS-SCORE-TEACHER-HERE"
-
-
-def load_or_create_token(path):
-    """Return a persistent random bearer token, creating it once when absent."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        token = path.read_text(encoding="utf-8").strip()
-    except FileNotFoundError:
-        token = secrets.token_urlsafe(32)
-        try:
-            fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        except FileExistsError:
-            token = path.read_text(encoding="utf-8").strip()
-        else:
-            with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                stream.write(token + "\n")
-    if not token:
-        raise RuntimeError(f"认证口令文件为空：{path}")
-    return token
-
-
-def load_student_token():
-    token = str(os.environ.get("SCORE_STUDENT_TOKEN", "")).strip()
-    if token:
-        return token
-    try:
-        return STUDENT_TOKEN_FILE.read_text(encoding="utf-8").strip()
-    except FileNotFoundError:
-        return ""
-    except OSError:
-        logging.exception("无法读取学生成绩上报口令：%s", STUDENT_TOKEN_FILE)
-        return ""
 
 
 def _write_json_atomic(path, value):
@@ -868,6 +836,7 @@ def _write_json_atomic(path, value):
 
 
 def read_json_request(handler):
+    """Read one bounded JSON object and send a standard error response on invalid input."""
     raw_length = handler.headers.get("Content-Length")
     if handler.headers.get("Transfer-Encoding"):
         handler._send({"ok": False, "error": "不支持分块 JSON 请求。"}, status=400)
@@ -2322,6 +2291,36 @@ def local_lan_ip():
         return "127.0.0.1"
 
 
+def teacher_lan_network():
+    """Return the connected IPv4 subnet used by the teacher's default LAN route."""
+    host_ip = local_lan_ip()
+    if host_ip == "127.0.0.1":
+        return None
+    for address, mask in lan_interfaces():
+        if address == host_ip:
+            try:
+                return ipaddress.IPv4Network(f"{address}/{mask}", strict=False)
+            except ValueError:
+                return None
+    return None
+
+
+def is_loopback_address(address):
+    try:
+        return ipaddress.ip_address(address).is_loopback
+    except ValueError:
+        return False
+
+
+def is_on_teacher_subnet(address, network):
+    if network is None:
+        return False
+    try:
+        return ipaddress.ip_address(address) in network
+    except ValueError:
+        return False
+
+
 def _ip_int(text):
     parts = [int(p) for p in str(text).split(".")]
     if len(parts) != 4:
@@ -2538,7 +2537,6 @@ class TeacherClient:
         self.flush_lock = threading.Lock()
         self.addr = None
         self.last_error = ""
-        self.submission_token = load_student_token()
         self._discovering = threading.Lock()
         if ADDR_FILE.exists():
             try:
@@ -2733,17 +2731,12 @@ class TeacherClient:
             time.sleep(20 if self.addr else 8)
 
     def post_event(self, payload):
-        if not self.submission_token:
-            self.last_error = "缺少学生成绩上报口令，请将教师端提供的口令保存到 score_data/student_submission_token.txt。"
-            self._queue(payload)
-            return False
         addr = self.addr if self.addr and self.ping(self.addr) else self.discover()
         if not addr:
             self._queue(payload)
             return False
         try:
-            http_post(f"http://{addr}/api/event", payload,
-                      headers={"X-Student-Token": self.submission_token})
+            http_post(f"http://{addr}/api/event", payload)
             self.flush()
             return True
         except Exception as exc:
@@ -2807,9 +2800,6 @@ class TeacherClient:
             batch = [dict(item) for item in items]
         if not batch:
             return
-        if not self.submission_token:
-            self.last_error = "缺少学生成绩上报口令，离线队列仍保留。"
-            return
         addr = self.addr if self.addr and self.ping(self.addr) else self.discover()
         if not addr:
             return
@@ -2817,8 +2807,7 @@ class TeacherClient:
         for item in batch:
             payload = {key: value for key, value in item.items() if key != "_queue_id"}
             try:
-                http_post(f"http://{addr}/api/event", payload, timeout=2.0,
-                          headers={"X-Student-Token": self.submission_token})
+                http_post(f"http://{addr}/api/event", payload, timeout=2.0)
                 sent_ids.add(item["_queue_id"])
             except Exception:
                 continue
@@ -2857,17 +2846,21 @@ def _tk_dialog_root():
         return None, None, None
 
 
-def choose_file_dialog(initial_dir, title="请选择要评分的文件", expected=None, preselect=True):
+def choose_file_dialog(initial_dir, title="请选择要评分的文件", expected=None, preselect=True,
+                       filetypes=None):
     """打开“选择文件”对话框，默认定位到 initial_dir。返回 (Path或None, 错误说明)。
 
     preselect=False 时不预填文件名，学生必须自己浏览并选中文件
     （工作目录里有多份作品时，预填名字容易让人误以为程序已选好文件）。
+    filetypes 不为空时用它作为对话框的文件类型筛选（如 *.docx / *.pptx / *.*）。
     """
     _, filedialog, root = _tk_dialog_root()
     if root is None:
         return None, "当前 Python 没有 tkinter，无法弹出文件对话框。请把文档放到任务目录后再试。"
     try:
-        if expected and str(expected).lower().endswith((".pptx", ".pptm")):
+        if filetypes:
+            types = list(filetypes)
+        elif expected and str(expected).lower().endswith((".pptx", ".pptm")):
             types = [("演示文稿 PPTX", "*.pptx"), ("启用宏的演示文稿", "*.pptm"),
                      ("所有文件", "*.*")]
         else:
@@ -3207,32 +3200,50 @@ class StudentApp:
             pass
         return task_dir
 
+    # 辅助资料统一放在任务目录下的这个子文件夹里；界面只显示这里的文件
+    AUX_DIRNAME = "辅助资料"
+
     @property
     def aux(self):
-        """实时扫描任务目录，列出除作答文件外的真实存在的文件。
+        """只列出任务目录下“辅助资料”文件夹里的文件。
 
-        参考答案等文件不分发给学生时目录中不存在，自然不会显示；
-        学生或老师临时放入的新资料则会自动出现，无需改程序。
+        规则说明（老师的要求）：学生界面左下角“辅助资料”块只对应
+        “<任务目录>\\辅助资料”这一个文件夹，任务说明、得分说明等文件都放在里面；
+        任务目录其它位置的文件（素材、程序、参考答案等）一律不在界面上显示，
+        避免学生分不清该拿哪一份。
+
+        文件路径以“相对任务目录”的形式返回（如 辅助资料/任务说明.docx），
+        这样打开文件时仍按任务目录解析，同时能显示在哪个子文件夹里。
         """
         task_dir = Path(self.task["dir"])
-        labels = {str(a.get("file", "")): str(a.get("label") or a.get("file", ""))
+        aux_dir = task_dir / self.AUX_DIRNAME
+        labels = {Path(str(a.get("file", ""))).name: str(a.get("label") or a.get("file", ""))
                   for a in self._aux_config if isinstance(a, dict)}
         exclude = {self.doc_file, self.doc_path.name}
         items = []
+        if not aux_dir.is_dir():
+            return items
         try:
-            for entry in sorted(task_dir.iterdir(), key=lambda p: p.name.lower()):
-                if not entry.is_file():
-                    continue
-                name = entry.name
-                if (name in exclude or name.startswith("~$") or name.startswith(".")
-                        or any(w in name for w in ("参考标准", "参考答案"))):
-                    continue
-                low = name.lower()
-                if low.endswith((".py", ".pyc", ".pyo")):
-                    continue
-                items.append({"file": name, "label": labels.get(name, name)})
+            files = sorted((p for p in aux_dir.rglob("*") if p.is_file()),
+                           key=lambda p: str(p.relative_to(aux_dir)).lower())
         except Exception:
-            pass
+            files = []
+        for entry in files:
+            try:
+                rel = entry.relative_to(task_dir).as_posix()
+                inner = entry.relative_to(aux_dir).as_posix()
+            except Exception:
+                continue
+            name = entry.name
+            if (name in exclude or name.startswith("~$") or name.startswith(".")):
+                continue
+            if name.lower().endswith((".py", ".pyc", ".pyo")):
+                continue
+            if any(part.startswith((".", "_", "__")) for part in Path(inner).parts):
+                continue
+            # 同一文件夹里直接显示文件名；有子文件夹时用“子文件夹/文件名”区分
+            label = labels.get(name) or inner
+            items.append({"file": rel, "label": label})
         return items
 
     def set_doc(self, path):
@@ -3374,7 +3385,8 @@ class StudentApp:
             "default_doc": self.doc_file, "doc_exists": self.doc_path.exists(),
             "identity": self.identity,
             "checks": [{"key": c["key"], "title": c["title"], "max": c["max"],
-                        "req": c.get("req", [])} for c in self.checks],
+                        "req": c.get("req", []), "images": c.get("images", [])}
+                       for c in self.checks],
             "results": self.results, "total": round(total, 1),
             "full": sum(c["max"] for c in self.checks),
             "teacher": self.client.addr or "未发现教师端",
@@ -3501,6 +3513,24 @@ class StudentHandler(BaseHTTPRequestHandler):
                                "error": self.app.client.last_error})
         if path == "/api/quiz/state":
             return self._send(self.app.quiz_public())
+        if path == "/api/asset":
+            # 学生界面里要“看图”的资料（如数学公式截图）。只允许读任务目录内的文件，
+            # 路径以相对任务目录的形式传入，例如 公式图片/公式1-求根公式.png
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            rel = str((qs.get("f") or [""])[0]).replace("\\", "/").strip()
+            task_dir = Path(self.app.task["dir"]).resolve()
+            target = (task_dir / rel).resolve()
+            if not rel or _path_within(target, task_dir) is None or not target.is_file():
+                return self._send({"error": "not found"})
+            ctype = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                     ".gif": "image/gif", ".bmp": "image/bmp",
+                     ".webp": "image/webp"}.get(target.suffix.lower())
+            if not ctype:
+                return self._send({"error": "not an image"})
+            try:
+                return self._send_bytes(target.read_bytes(), ctype)
+            except Exception:
+                return self._send({"error": "not found"})
         if path in ("/", "/index.html"):
             html = web_text("学生端.html")
             html = html.replace("__TASK_TITLE__", self.app.name + "评分")
@@ -3553,6 +3583,35 @@ class StudentHandler(BaseHTTPRequestHandler):
             if sid and name:
                 self.app.set_identity(sid, name)
             return self._send(self.app.answer_quiz(body.get("index"), body.get("choice")))
+        if path == "/api/pick":
+            # “打开作答文档...”按钮：永远弹出文件对话框，由学生自己选文件，
+            # 不再自动打开任务目录里的某个固定文件（如“要求及分值说明.docx”）。
+            sid = str(body.get("sid", "")).strip()
+            name = str(body.get("name", "")).strip()
+            if sid and name:
+                self.app.set_identity(sid, name)
+            picked, err = choose_file_dialog(
+                self.app.dialog_dir(),
+                title="请选择你的作答文件（另存的“序号姓名（数学试卷）.docx”）",
+                expected=None, preselect=False,
+                filetypes=[("Word 文档 (*.docx)", "*.docx"),
+                           ("演示文稿 (*.pptx)", "*.pptx"),
+                           ("所有文件 (*.*)", "*.*")])
+            if err:
+                return self._send({"ok": False, "message": err, "state": self.app.state()})
+            if picked is None:
+                return self._send({"ok": False, "message": "已取消选择，评分文件未更改。",
+                                   "state": self.app.state()})
+            ok, msg = self.app.set_doc(picked)
+            if not ok:
+                return self._send({"ok": False, "message": msg, "state": self.app.state()})
+            _new, open_msg = open_local_file(picked)
+            extra = "" if picked.suffix.lower() in (".docx", ".doc") else \
+                "\n注意：该文件不是 .docx，本任务只能批改 DOCX 文档，评分可能无法进行。"
+            return self._send({"ok": True,
+                               "message": msg + "\n（批改结果已清空，序号与姓名保留）" +
+                                          open_msg + extra,
+                               "state": self.app.state()})
         if path == "/api/open":
             # 打开/指定文件时顺带同步序号姓名，返回的状态就不会把输入框清空
             sid = str(body.get("sid", "")).strip()
@@ -3633,6 +3692,7 @@ class StudentHandler(BaseHTTPRequestHandler):
             answer_ext = tuple(e if str(e).startswith(".") else "." + str(e)
                                for e in answer_ext)
             if (not is_doc and target.exists() and fn.lower().endswith(answer_ext)
+                    and not fn.startswith(self.app.AUX_DIRNAME + "/")
                     and target.resolve() != self.app.doc_path.resolve()):
                 ok, msg = self.app.set_doc(target)
                 if ok:
@@ -3894,6 +3954,7 @@ class TeacherState:
                  "scores": self.scores, "online": self.online, "events": self.events[-200:],
                  "batch_reports": self.batch_reports, "last_score_task": self.last_score_task,
                  "saved_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+            # 覆盖前先留一份备份（最多每 60 秒一次），误清空/误覆盖时还能找回上一版
             if TEACHER_STATE_FILE.exists() and time.time() - self._last_backup > 60:
                 try:
                     shutil.copy2(TEACHER_STATE_FILE,
@@ -4183,6 +4244,64 @@ class TeacherState:
                 best = rec
         return best
 
+    def _unmatched_scores(self, known):
+        """名单之外的成绩记录（姓名/序号与名单对不上的学生）。
+
+        典型场景：学生把姓名写错一个字、名单里没有这个人、或导入的不是本班名单。
+        这些成绩过去只留在 scores 里、名单表格中永远看不到，老师会以为“没收到”。
+        这里单独汇总出来，由老师手动指定到名单中的某个学生。
+        """
+        best = {}
+        for tk, recs in (self.scores or {}).items():
+            for key, rec in (recs or {}).items():
+                if key in known or not isinstance(rec, dict):
+                    continue
+                if not isinstance(rec.get("score"), (int, float)):
+                    continue
+                cur = best.get(key)
+                if cur is None or str(rec.get("time", "")) >= str(cur.get("time", "")):
+                    best[key] = {
+                        "key": key, "sid": rec.get("sid", ""), "name": rec.get("name", ""),
+                        "score": rec.get("score"), "total": rec.get("total", ""),
+                        "ip": rec.get("ip", ""), "time": rec.get("time", ""),
+                        "task": self.resolve_task(tk) or tk,
+                        "detail": rec.get("detail", ""),
+                    }
+        return sorted(best.values(), key=lambda x: str(x.get("time", "")), reverse=True)
+
+    def assign_score(self, src_key, sid, name):
+        """把“名单外”的成绩手动指定给名单里的某个学生。"""
+        with self.lock:
+            target = None
+            for r in self.roster:
+                if (str(r.get("序号", "")) == str(sid)
+                        and str(r.get("姓名", "")) == str(name)):
+                    target = self.key(r.get("序号", ""), r.get("姓名", ""))
+                    break
+            if not target:
+                return {"ok": False, "error": "名单中找不到该学生（序号+姓名）。"}
+            if not src_key:
+                return {"ok": False, "error": "缺少要指定的成绩记录。"}
+            moved = 0
+            for tk in list(self.scores):
+                recs = self.scores.get(tk) or {}
+                rec = recs.pop(src_key, None)
+                if isinstance(rec, dict):
+                    rec["sid"], rec["name"] = str(sid), str(name)
+                    old = recs.get(target)
+                    # 名单学生自己已有更新的成绩时，保留原成绩，不覆盖
+                    if not (isinstance(old, dict)
+                            and str(old.get("time", "")) > str(rec.get("time", ""))):
+                        recs[target] = rec
+                    moved += 1
+                if not recs and tk in self.scores:
+                    self.scores.pop(tk, None)
+            for ev in self.events:
+                if self.key(ev.get("sid", ""), ev.get("name", "")) == src_key:
+                    ev["sid"], ev["name"] = str(sid), str(name)
+            self.save()
+            return {"ok": True, "moved": moved, "target": target}
+
     def snapshot(self, tasks, task):
         with self.lock:
             now = time.time()
@@ -4215,6 +4334,7 @@ class TeacherState:
             return {
                 "tasks": tasks, "task": task, "roster_file": self.roster_file,
                 "roster_count": len(self.roster), "rows": rows,
+                "unmatched": self._unmatched_scores(known),
                 "online": len(online), "online_names": [k.split("::")[-1] for k in online],
                 "full": full, "unfull": max(0, len(self.roster) - full),
                 "ip": local_lan_ip(), "port": HTTP_PORT,
@@ -4410,15 +4530,13 @@ _NAME_STOPWORDS = ("作业", "图文", "数学", "试卷", "样稿", "样张", "
 
 
 def extract_identity(path, roster, task_name=""):
-    """从学生文件名中提取（序号, 姓名）；姓名优先与名单精确匹配。"""
+    """从学生文件名中提取（序号, 姓名）。
+
+    匹配以“文件名里是否含名单中的姓名”为主要依据；序号只作辅助信息，
+    因为座位号（B3-03、E7-31 等）与名单序号常常不一致，不能用来核对身份。
+    """
     stem = re.sub(r"^~\$", "", Path(path).stem)
     clean = re.sub(r"[（(\[【]\d{1,3}[）)\]】]", "", stem)
-    m = re.match(r"^\s*(\d{1,3})", clean)
-    if m:
-        sid = m.group(1)
-    else:
-        nums = re.findall(r"(?<!\d)(\d{1,3})(?!\d)", clean)
-        sid = nums[0] if nums else ""
     roster_names = sorted({str(r.get("姓名", "")).strip() for r in roster if str(r.get("姓名", "")).strip()},
                           key=len, reverse=True)
     name = ""
@@ -4431,7 +4549,38 @@ def extract_identity(path, roster, task_name=""):
             if chunk not in _NAME_STOPWORDS and not chunk.endswith("制作"):
                 name = chunk
                 break
+    # 序号：优先取“座位号-序号”里的序号（B3-03 → 03），再退回开头的纯数字
+    sid = ""
+    m = re.search(r"[-_—－]\s*0*(\d{1,3})(?!\d)", clean)
+    if m:
+        sid = m.group(1)
+    else:
+        m = re.match(r"^\s*0*(\d{1,3})(?!\d)", clean)
+        if m:
+            sid = m.group(1)
+        else:
+            nums = re.findall(r"(?<!\d)(\d{1,3})(?!\d)", clean)
+            sid = nums[0] if nums else ""
     return sid, name
+
+
+def roster_key_for(state, roster, sid, name):
+    """按名单认领学生：姓名是主要依据，姓名认不到不硬套序号。
+
+    返回名单里唯一的那个学生 key；认不到返回 None。
+    """
+    nn = state.norm_name(name)
+    if nn:
+        hit = [r for r in roster if state.norm_name(r.get("姓名")) == nn]
+        if len(hit) == 1:
+            return state.key(hit[0].get("序号"), hit[0].get("姓名"))
+        return None
+    ns = state.norm_sid(sid)
+    if ns:
+        hit = [r for r in roster if state.norm_sid(r.get("序号")) == ns]
+        if len(hit) == 1:
+            return state.key(hit[0].get("序号"), hit[0].get("姓名"))
+    return None
 
 
 def save_uploaded_files(files):
@@ -4488,6 +4637,7 @@ def grade_folder(state, folder, task_name):
                for p in all_files if p not in docx_files]
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     matched, unmatched, updated = [], [], {}
+    matched_map, superseded = {}, []
     totals = {c["key"]: {"sum": 0.0, "count": 0} for c in checks}
     roster = list(state.roster)
 
@@ -4509,17 +4659,7 @@ def grade_folder(state, folder, task_name):
         weak = [f"第{it['index']}题 {it['title']}" for it in items
                 if it["max"] and it["score"] / it["max"] < 0.6]
         sid, name = extract_identity(path, roster, task_name)
-        key = state._find_key(sid, name) if (sid or name) else None
-        if key and sid and name:
-            # 序号与姓名都识别到时，必须指向名单中的同一个人；否则按“无法匹配”处理，
-            # 避免文件名里带错名字就把成绩记到另一个学生头上。
-            target = next((r for r in roster
-                           if state.key(r.get("序号", ""), r.get("姓名", "")) == key), None)
-            if target:
-                want_s, want_n = state.norm_sid(target.get("序号")), state.norm_name(target.get("姓名"))
-                got_s, got_n = state.norm_sid(sid), state.norm_name(name)
-                if (want_s and got_s and want_s != got_s) or (want_n and got_n and want_n != got_n):
-                    key = None
+        key = roster_key_for(state, roster, sid, name) if (sid or name) else None
         if key:
             for r in roster:
                 if state.key(r.get("序号", ""), r.get("姓名", "")) == key:
@@ -4532,18 +4672,37 @@ def grade_folder(state, folder, task_name):
                "graded_count": len(items), "checks_total": len(items),
                "strong": strong, "weak": weak}
         if key:
-            updated[key] = rec
-            matched.append({"file": path.name, "序号": sid, "姓名": name, "score": score})
+            # 同一学生交了多个文件：以最高分作为最终成绩，低分文件只记录说明
+            prev = updated.get(key)
+            if prev is not None and score <= prev["score"]:
+                superseded.append({"file": rec["file"], "score": score,
+                                   "keep": prev.get("file", ""), "keep_score": prev["score"]})
+            else:
+                if prev is not None:
+                    superseded.append({"file": prev.get("file", ""), "score": prev["score"],
+                                       "keep": rec["file"], "keep_score": score})
+                updated[key] = rec
+                old = matched_map.get(key)
+                matched_map[key] = {"file": rec["file"], "序号": sid, "姓名": name, "score": score,
+                                    "files": (old["files"] + 1) if old else 1}
         else:
+            if name:
+                reason = f"文件名里的“{name}”在名单中找不到"
+            elif sid:
+                reason = f"文件名里没有学生姓名（只认出序号 {sid}），未认领"
+            else:
+                reason = "文件名里既没有姓名也没有序号"
             unmatched.append({
-                "file": path.name, "score": score, "detail": detail,
-                "label": f"{path.name}，{score} 分。",
+                "file": path.name, "score": score, "detail": detail, "reason": reason,
+                "label": f"{path.name}，{score} 分。（{reason}）",
                 "strong": strong, "weak": weak,
                 "feedback": ("完成较好：" + "、".join(strong) + "。") if strong else "",
                 "advice": ("需要加强：" + "、".join(weak) + "。") if weak else "",
             })
 
     strong_titles, weak_titles = [], []
+    matched = sorted((dict(v, 序号=str(v.get("序号", ""))) for v in matched_map.values()),
+                     key=lambda m: (len(m["序号"]), m["序号"]))
     for i, c in enumerate(checks):
         st = totals[c["key"]]
         if not st["count"] or not c.get("max"):
@@ -4562,6 +4721,7 @@ def grade_folder(state, folder, task_name):
     report = {"time": now, "folder": str(folder), "task": task_name,
               "docx_count": len(docx_files), "matched_count": len(matched),
               "unmatched_count": len(unmatched), "skipped_count": len(skipped),
+              "superseded_count": len(superseded), "superseded": superseded,
               "full": full, "matched": matched, "unmatched": unmatched,
               "skipped": skipped, "summary": summary}
     with state.lock:
@@ -4645,17 +4805,24 @@ class TeacherHandler(BaseHTTPRequestHandler):
     def _body(self):
         return read_json_request(self)
 
-    def _authorized(self, header_name, expected):
-        supplied = self.headers.get(header_name, "")
-        if expected and supplied and hmac.compare_digest(str(supplied), str(expected)):
+    def _teacher_local_request(self):
+        if is_loopback_address(self.client_address[0]):
             return True
-        self._send({"ok": False, "error": "未授权或口令无效。"}, status=401)
+        self._send({"ok": False, "error": "教师管理接口仅允许在教师电脑本机访问。"},
+                   status=403)
+        return False
+
+    def _student_on_teacher_subnet(self):
+        network = getattr(self.state, "teacher_network", None)
+        if is_on_teacher_subnet(self.client_address[0], network):
+            return True
+        self._send({"ok": False, "error": "成绩上报仅允许来自教师电脑所在局域网网段。"},
+                   status=403)
         return False
 
     def do_GET(self):
         u = urllib.parse.urlparse(self.path)
-        if u.path in ("/api/state", "/api/rules") and not self._authorized(
-                "X-Teacher-Token", getattr(self.state, "admin_token", "")):
+        if u.path in ("/api/state", "/api/rules") and not self._teacher_local_request():
             return
         if u.path == "/api/state" and self.state._state_load_error is not None:
             return self._send({"ok": False, "error": "教师成绩数据载入失败，已禁止覆盖保存。"},
@@ -4683,12 +4850,10 @@ class TeacherHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         u = urllib.parse.urlparse(self.path)
         if u.path == "/api/event":
-            if not self._authorized("X-Student-Token",
-                                    getattr(self.state, "student_token", "")):
+            if not self._student_on_teacher_subnet():
                 return
         elif u.path in self.ADMIN_POST_PATHS:
-            if not self._authorized("X-Teacher-Token",
-                                    getattr(self.state, "admin_token", "")):
+            if not self._teacher_local_request():
                 return
         else:
             return self._send({"error": "not found"}, status=404)
@@ -4809,12 +4974,22 @@ class TeacherHandler(BaseHTTPRequestHandler):
             except Exception as exc:
                 return self._send({"ok": False, "error": str(exc)},
                                   status=500 if isinstance(exc, (OSError, RuntimeError)) else 200)
+        if u.path == "/api/assign":
+            # 老师把“名单外”的成绩手动指定给名单里的某个学生
+            try:
+                res = self.state.assign_score(str(body.get("key", "")),
+                                              str(body.get("sid", "")),
+                                              str(body.get("name", "")))
+                return self._send(res)
+            except Exception as exc:
+                return self._send({"ok": False, "error": str(exc)},
+                                  status=500 if isinstance(exc, (OSError, RuntimeError)) else 200)
         if u.path == "/api/clear":
             try:
                 with self.state.lock:
                     self.state.scores = {}
                     self.state.online = {}
-                    self.state.events = []
+                    self.state.events = []          # 同步清掉下方的实时提交动态（含心跳）
                     self.state.batch_reports = {}
                     self.state.last_score_task = ""
                     self.state.save()
@@ -4858,8 +5033,7 @@ def udp_announce(stop):
 
 def run_teacher_app():
     state = TeacherState()
-    state.admin_token = load_or_create_token(TEACHER_TOKEN_FILE)
-    state.student_token = load_or_create_token(STUDENT_TOKEN_FILE)
+    state.teacher_network = teacher_lan_network()
     tasks = state.task_list()
     handler = bind_handler(TeacherHandler, state=state)
     server = ThreadingHTTPServer(("0.0.0.0", HTTP_PORT), handler)
@@ -4871,10 +5045,10 @@ def run_teacher_app():
     print("  教师端数据大屏已启动")
     print(f"  本机访问：http://127.0.0.1:{HTTP_PORT}/")
     print(f"  学生端访问：http://{ip}:{HTTP_PORT}/  （需在学生评分程序中自动上报，无需手动打开）")
+    print(f"  成绩上报网段：{state.teacher_network or '无法检测；当前拒绝所有学生端上报'}")
     print(f"  已发现任务：{', '.join(tasks) if tasks else '（暂无任务目录）'}")
     print("  名单文件与成绩保存在 score_data 目录，关闭此窗口即停止服务。")
-    print(f"  教师管理口令（勿分享）：{state.admin_token}")
-    print(f"  学生上报口令（分发到学生端 score_data/student_submission_token.txt）：{state.student_token}")
+    print("  教师管理功能仅能从教师电脑本机打开的大屏使用。")
     if not (WEB_DIR / "教师端.html").is_file():
         print("  [提示] 未找到 score_web/教师端.html，已启用内置简化界面。")
     print("=" * 64)
